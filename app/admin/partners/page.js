@@ -11,6 +11,7 @@ import {
   Ban,
   CheckCircle,
   Download,
+  RefreshCw,
 } from "lucide-react";
 import PageHeader from "../../../components/layout/PageHeader";
 import SearchInput from "../../../components/ui/SearchInput";
@@ -21,18 +22,25 @@ import ConfirmationModal from "../../../components/ui/ConfirmationModal";
 import EmptyState from "../../../components/ui/EmptyState";
 import { useAdmin } from "../../../context/AdminContext";
 import { formatDate } from "../../../lib/utils";
+import { FEATURE_MODULES, normalizeEnabledFeatures } from "../../../lib/constants";
 
 function PartnersContent() {
   const searchParams = useSearchParams();
   const initialSearch = searchParams?.get("search") || "";
 
-  const { partners, suspendPartner, reactivatePartner, addToast } = useAdmin();
+  const {
+    partners,
+    partnersLoading,
+    suspendPartner,
+    reactivatePartner,
+    addToast,
+  } = useAdmin();
 
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [accountFilter, setAccountFilter] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 5;
+  const pageSize = 8;
 
   // Confirmation modal state
   const [modalState, setModalState] = useState({
@@ -45,18 +53,23 @@ function PartnersContent() {
   // Filtered partners
   const filteredPartners = useMemo(() => {
     return partners.filter((p) => {
+      const q = search.trim().toLowerCase();
       const matchSearch =
-        !search.trim() ||
-        p.name.toLowerCase().includes(search.toLowerCase()) ||
-        p.businessName.toLowerCase().includes(search.toLowerCase()) ||
-        p.email.toLowerCase().includes(search.toLowerCase()) ||
-        p.city.toLowerCase().includes(search.toLowerCase()) ||
-        p.id.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.businessName.toLowerCase().includes(q) ||
+        p.email.toLowerCase().includes(q) ||
+        p.phone.toLowerCase().includes(q) ||
+        p.city.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q);
 
       const matchStatus =
         statusFilter === "ALL" ||
         p.verificationStatus === statusFilter ||
-        (statusFilter === "Pending Verification" && (p.verificationStatus === "Pending" || p.verificationStatus === "Pending Verification"));
+        (statusFilter === "Pending Verification" &&
+          (p.verificationStatus === "Pending" ||
+            p.verificationStatus === "Pending Verification" ||
+            p.verificationStatus === "Draft"));
 
       const matchAccount =
         accountFilter === "ALL" || p.accountStatus === accountFilter;
@@ -75,7 +88,7 @@ function PartnersContent() {
     setModalState({
       isOpen: true,
       partnerId: partner.id,
-      partnerName: partner.name,
+      partnerName: partner.businessName || partner.name,
       action: "suspend",
     });
   };
@@ -84,32 +97,82 @@ function PartnersContent() {
     setModalState({
       isOpen: true,
       partnerId: partner.id,
-      partnerName: partner.name,
+      partnerName: partner.businessName || partner.name,
       action: "reactivate",
     });
   };
 
-  const handleConfirmModal = (reason) => {
-    if (modalState.action === "suspend") {
-      suspendPartner(modalState.partnerId, reason || "Administrative sanction");
-    } else if (modalState.action === "reactivate") {
-      reactivatePartner(modalState.partnerId);
+  const handleConfirmModal = async (reason) => {
+    try {
+      if (modalState.action === "suspend") {
+        await suspendPartner(
+          modalState.partnerId,
+          reason || "Suspended by Platform Administrator"
+        );
+      } else if (modalState.action === "reactivate") {
+        await reactivatePartner(modalState.partnerId);
+      }
+    } catch {
+      // Toast shown in AdminContext
     }
+  };
+
+  const handleExportCsv = () => {
+    if (filteredPartners.length === 0) {
+      addToast("No partner records to export.", "warning");
+      return;
+    }
+    const headers = [
+      "UID",
+      "Owner Name",
+      "Business Name",
+      "Email",
+      "Phone",
+      "City",
+      "Verification Status",
+      "Account Status",
+      "Salons",
+      "Total Bookings",
+    ];
+    const escape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = filteredPartners.map((p) =>
+      [
+        p.id,
+        p.name,
+        p.businessName,
+        p.email,
+        p.phone,
+        p.city,
+        p.verificationStatus,
+        p.accountStatus,
+        p.branchCount ?? 0,
+        p.totalBookings ?? 0,
+      ]
+        .map(escape)
+        .join(",")
+    );
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `salon-times-partners-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addToast(`Exported ${filteredPartners.length} partner records to CSV.`, "success");
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Partners"
-        subtitle="Review registrations, verification status and platform access."
+        subtitle="Review registrations, verification status, feature modules, and live account suspension controls."
         actions={
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() =>
-                addToast("Exporting partners database to CSV...", "info")
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#292824] bg-white border border-[#E9E4DB] rounded-xl hover:bg-[#F8F6F1] transition-colors"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#292824] bg-white border border-[#E9E4DB] rounded-xl hover:bg-[#F8F6F1] transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
@@ -135,7 +198,7 @@ function PartnersContent() {
                 setSearch(val);
                 setCurrentPage(1);
               }}
-              placeholder="Search by partner name, email, business or city..."
+              placeholder="Search by partner name, email, phone, business or city..."
             />
           </div>
 
@@ -163,6 +226,7 @@ function PartnersContent() {
             options={[
               { value: "ALL", label: "All Account Statuses" },
               { value: "Active", label: "Active" },
+              { value: "Under Review", label: "Under Review" },
               { value: "Suspended", label: "Suspended" },
             ]}
           />
@@ -171,12 +235,25 @@ function PartnersContent() {
 
       {/* Main Table */}
       <div className="bg-white rounded-2xl border border-[#E9E4DB] shadow-xs overflow-hidden">
-        {paginatedPartners.length === 0 ? (
+        {partnersLoading ? (
+          <div className="p-10 text-center text-xs text-[#77746E] flex items-center justify-center gap-2">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#B96F45]" />
+            <span>Loading partners from Cloud Firestore...</span>
+          </div>
+        ) : paginatedPartners.length === 0 ? (
           <EmptyState
             icon={Users}
-            title="No partners match criteria"
-            description="Try resetting your search query or status filters to view the full partner list."
-            actionLabel="Reset Filters"
+            title={
+              partners.length === 0
+                ? "No Registered Partners Yet"
+                : "No partners match criteria"
+            }
+            description={
+              partners.length === 0
+                ? "Partners who register in the Flutter Partner App will appear here in real time."
+                : "Try resetting your search query or status filters to view the full partner list."
+            }
+            actionLabel={partners.length === 0 ? undefined : "Reset Filters"}
             onAction={() => {
               setSearch("");
               setStatusFilter("ALL");
@@ -199,12 +276,14 @@ function PartnersContent() {
               </thead>
               <tbody className="divide-y divide-[#F3EFE8]">
                 {paginatedPartners.map((partner) => {
-                  const enabledCount = Object.values(
-                    partner.enabledFeatures || {}
-                  ).filter(Boolean).length;
-                  const totalModules = Object.keys(
-                    partner.enabledFeatures || {}
-                  ).length || 10;
+                  const normalizedFeatures = normalizeEnabledFeatures(
+                    partner.enabledFeatures
+                  );
+                  const enabledCount = FEATURE_MODULES.filter(
+                    (m) => normalizedFeatures[m.key]
+                  ).length;
+                  const isSuspended = partner.accountStatus === "Suspended";
+                  const salonCount = partner.branchCount ?? 0;
 
                   return (
                     <tr
@@ -217,7 +296,7 @@ function PartnersContent() {
                           {partner.name}
                         </div>
                         <div className="text-[11px] text-[#77746E]">
-                          {partner.email}
+                          {partner.phone || partner.email}
                         </div>
                         <div className="text-[10px] text-[#A09D96] font-mono mt-0.5">
                           {partner.id} • {partner.city}
@@ -230,15 +309,19 @@ function PartnersContent() {
                           {partner.businessName}
                         </div>
                         <div className="text-[11px] text-[#77746E]">
-                          {partner.branchCount || 1} Branch
-                          {(partner.branchCount || 1) > 1 ? "es" : ""} • ⭐{" "}
-                          {partner.rating || "4.8"}
+                          {salonCount} {salonCount === 1 ? "Salon" : "Salons"} •{" "}
+                          {partner.totalBookings ?? 0} Bookings
+                          {partner.rating ? ` • ⭐ ${partner.rating}` : ""}
                         </div>
                       </td>
 
                       {/* Registration Date */}
                       <td className="px-4 py-4 text-[#54514B]">
-                        {formatDate(partner.registrationDate || partner.createdAt || partner.submittedAt)}
+                        {formatDate(
+                          partner.registrationDate ||
+                            partner.createdAt ||
+                            partner.submittedAt
+                        )}
                       </td>
 
                       {/* Verification Status */}
@@ -254,11 +337,11 @@ function PartnersContent() {
                         <Link
                           href={`/admin/permissions?partner=${partner.id}`}
                           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8F6F1] border border-[#E9E4DB] text-[#292824] hover:border-[#B96F45] transition-colors"
-                          title="Click to manage permissions"
+                          title="Click to manage live app permissions"
                         >
                           <ShieldCheck className="w-3 h-3 text-[#B96F45]" />
                           <span>
-                            {enabledCount}/{totalModules} active
+                            {enabledCount}/{FEATURE_MODULES.length} active
                           </span>
                         </Link>
                       </td>
@@ -266,6 +349,14 @@ function PartnersContent() {
                       {/* Account Status */}
                       <td className="px-4 py-4">
                         <StatusBadge status={partner.accountStatus} size="sm" />
+                        {isSuspended && partner.suspensionReason && (
+                          <div
+                            className="mt-1 text-[10px] text-[#B3392E] truncate max-w-[140px]"
+                            title={partner.suspensionReason}
+                          >
+                            {partner.suspensionReason}
+                          </div>
+                        )}
                       </td>
 
                       {/* Row Actions */}
@@ -280,6 +371,14 @@ function PartnersContent() {
                           </Link>
 
                           <Link
+                            href={`/admin/permissions?partner=${partner.id}`}
+                            className="p-1.5 rounded-lg text-[#77746E] hover:text-[#B96F45] hover:bg-[#F6ECE5] transition-colors"
+                            title="Manage Feature Permissions"
+                          >
+                            <ShieldCheck className="w-4 h-4" />
+                          </Link>
+
+                          <Link
                             href="/admin/verification"
                             className="p-1.5 rounded-lg text-[#77746E] hover:text-[#2D6A4F] hover:bg-[#EBF5EE] transition-colors"
                             title="Review Documents"
@@ -287,23 +386,25 @@ function PartnersContent() {
                             <FileCheck className="w-4 h-4" />
                           </Link>
 
-                          {partner.accountStatus === "Active" ? (
+                          {!isSuspended ? (
                             <button
                               type="button"
                               onClick={() => handleOpenSuspendModal(partner)}
-                              className="p-1.5 rounded-lg text-[#77746E] hover:text-[#B3392E] hover:bg-[#FDECEB] transition-colors"
-                              title="Suspend Account"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#B3392E] bg-[#FDECEB] border border-[#F7C2BE] hover:bg-[#FADBD8] transition-colors cursor-pointer"
+                              title="Suspend Account Immediately"
                             >
-                              <Ban className="w-4 h-4" />
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>Suspend</span>
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => handleOpenReactivateModal(partner)}
-                              className="p-1.5 rounded-lg text-[#77746E] hover:text-[#2D6A4F] hover:bg-[#EBF5EE] transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#2D6A4F] bg-[#EBF5EE] border border-[#C6E2D0] hover:bg-[#DCEDE2] transition-colors cursor-pointer"
                               title="Reactivate Account"
                             >
-                              <CheckCircle className="w-4 h-4" />
+                              <CheckCircle className="w-3.5 h-3.5" />
+                              <span>Reactivate</span>
                             </button>
                           )}
                         </div>
@@ -329,7 +430,14 @@ function PartnersContent() {
       {/* Confirmation Modal */}
       <ConfirmationModal
         isOpen={modalState.isOpen}
-        onClose={() => setModalState({ isOpen: false, partnerId: null, action: null })}
+        onClose={() =>
+          setModalState({
+            isOpen: false,
+            partnerId: null,
+            partnerName: null,
+            action: null,
+          })
+        }
         onConfirm={handleConfirmModal}
         type={modalState.action === "suspend" ? "danger" : "success"}
         title={
@@ -339,14 +447,16 @@ function PartnersContent() {
         }
         message={
           modalState.action === "suspend"
-            ? "Suspending this partner will immediately freeze their salon listings, booking acceptances, and manager dashboards across all branches. This does not delete their data."
-            : "Reactivating this partner will restore their customer booking visibility and branch manager dashboard access."
+            ? "Suspending this partner will immediately lock their Partner App session, pause all salon listings in customer search, and halt incoming bookings until reactivated."
+            : "Reactivating this partner will immediately restore their Partner App access, salon listings, and customer bookings."
         }
         confirmText={
-          modalState.action === "suspend" ? "Suspend Account" : "Reactivate Account"
+          modalState.action === "suspend"
+            ? "Suspend Account"
+            : "Reactivate Account"
         }
         requiresReason={modalState.action === "suspend"}
-        reasonPlaceholder="Specify reason for suspension (e.g., Compliance audit, customer dispute)..."
+        reasonPlaceholder="Specify reason for suspension (shown to partner inside their app)..."
       />
     </div>
   );
@@ -365,4 +475,3 @@ export default function PartnersPage() {
     </Suspense>
   );
 }
-

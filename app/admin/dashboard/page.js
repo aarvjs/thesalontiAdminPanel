@@ -60,9 +60,9 @@ export default function AdminDashboardPage() {
         <StatCard
           title="Total Partners"
           value={totalPartners}
-          description="Registered salon owners across cities"
+          description="Registered salon owners in Cloud Firestore"
           icon={Users}
-          trend="+2 this week"
+          trend={`${partners.filter((p) => p.accountStatus === "Active").length} active`}
           trendType="positive"
         />
 
@@ -81,14 +81,14 @@ export default function AdminDashboardPage() {
           value={approvedSalons}
           description="Active salons & outlets operating"
           icon={Store}
-          trend="98.2% Uptime"
+          trend={`${salons.length} total listed`}
           trendType="positive"
         />
 
         <StatCard
           title="Active Bookings"
           value={activeBookings}
-          description="Confirmed appointments today"
+          description="Confirmed & pending appointments"
           icon={CalendarCheck}
           trend={`${homeServiceBookings} Doorstep`}
           trendType="positive"
@@ -107,7 +107,7 @@ export default function AdminDashboardPage() {
                 {pendingPartners.length} Partner Application{pendingPartners.length > 1 ? "s" : ""} Awaiting Review
               </h3>
               <p className="text-xs text-[#77746E] mt-0.5">
-                New partner registrations from Kanpur and Gurugram need identity and business verification.
+                Live partner registrations in Cloud Firestore await identity and business verification.
               </p>
             </div>
           </div>
@@ -297,23 +297,29 @@ export default function AdminDashboardPage() {
         </div>
 
         <div className="divide-y divide-[#F3EFE8] mt-2">
-          {logs.slice(0, 4).map((log) => (
-            <div key={log.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <div className="flex items-start gap-3">
-                <div className="w-2 h-2 rounded-full bg-[#B96F45] mt-1.5 shrink-0" />
-                <div>
-                  <span className="font-semibold text-[#292824]">{log.actor}</span>
-                  <span className="text-[#77746E]"> — {log.details}</span>
-                  <div className="text-[11px] text-[#A09D96] mt-0.5 font-mono">
-                    Target: {log.target}
+          {logs.length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#77746E]">
+              No activity logs recorded in Cloud Firestore yet. Actions performed here will appear in real time.
+            </div>
+          ) : (
+            logs.slice(0, 5).map((log) => (
+              <div key={log.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="flex items-start gap-3">
+                  <div className="w-2 h-2 rounded-full bg-[#B96F45] mt-1.5 shrink-0" />
+                  <div>
+                    <span className="font-semibold text-[#292824]">{log.actor}</span>
+                    <span className="text-[#77746E]"> — {log.details}</span>
+                    <div className="text-[11px] text-[#A09D96] mt-0.5 font-mono">
+                      Target: {log.target}
+                    </div>
                   </div>
                 </div>
+                <div className="text-right shrink-0 text-[11px] text-[#77746E]">
+                  {formatDateTime(log.timestamp)}
+                </div>
               </div>
-              <div className="text-right shrink-0 text-[11px] text-[#77746E]">
-                {formatDateTime(log.timestamp)}
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
     </div>

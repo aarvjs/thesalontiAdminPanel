@@ -18,7 +18,6 @@ import {
   Layers,
   Check,
   RefreshCw,
-  Copy,
 } from "lucide-react";
 import {
   collection,
@@ -112,7 +111,7 @@ const CATEGORY_OPTIONS = [
 ];
 
 export default function FeaturedServicesManagementPage() {
-  const { addToast } = useAdmin();
+  const { addToast, addLog } = useAdmin();
 
   // State: Pre-populated with initial curated production presets + localStorage cache for resilience
   const [services, setServices] = useState(() => {
@@ -132,8 +131,6 @@ export default function FeaturedServicesManagementPage() {
     return INITIAL_FEATURED_SERVICES_PRESETS;
   });
   const [loading, setLoading] = useState(false);
-  const [firestoreNotice, setFirestoreNotice] = useState(false);
-  const [copiedRules, setCopiedRules] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
@@ -221,13 +218,10 @@ export default function FeaturedServicesManagementPage() {
             // ignore
           }
         }
-        setFirestoreNotice(false);
         setLoading(false);
       },
       (error) => {
         console.warn("Notice subscribing to Cloud Firestore featuredServices:", error.message);
-        // Do NOT wipe out services! Keep presets and cached items visible
-        setFirestoreNotice(true);
         setLoading(false);
       }
     );
@@ -416,7 +410,14 @@ export default function FeaturedServicesManagementPage() {
 
         const docRef = doc(db, "featuredServices", serviceId);
         await setDoc(docRef, firestorePayload, { merge: true });
-        setFirestoreNotice(false);
+        await addLog(
+          editingService ? "FEATURED_SERVICE_UPDATED" : "FEATURED_SERVICE_CREATED",
+          formName.trim(),
+          "Featured Service",
+          `${editingService ? "Updated" : "Created"} featured service "${formName.trim()}" (category: ${formCategory}).`,
+          "Success",
+          { targetId: serviceId }
+        );
         addToast(
           editingService
             ? `Updated "${formName}" successfully!`
@@ -425,10 +426,9 @@ export default function FeaturedServicesManagementPage() {
         );
       } catch (firestoreErr) {
         console.warn("Firestore sync notice:", firestoreErr.message);
-        setFirestoreNotice(true);
         addToast(
-          `Service "${formName}" saved locally! (Deploy Firestore rules to sync live to cloud)`,
-          "info"
+          `Firestore write failed: ${firestoreErr.message}`,
+          "error"
         );
       }
 
@@ -470,10 +470,17 @@ export default function FeaturedServicesManagementPage() {
         isActive: nextState,
         updatedAt: serverTimestamp(),
       });
-      setFirestoreNotice(false);
+      await addLog(
+        "FEATURED_SERVICE_TOGGLED",
+        srv.name,
+        "Featured Service",
+        `Featured service "${srv.name}" set to ${nextState ? "Active" : "Inactive"}.`,
+        "Success",
+        { targetId: srv.id }
+      );
     } catch (err) {
-      console.warn("Firestore toggle notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore toggle error:", err.message);
+      addToast(`Failed to update service in Firestore: ${err.message}`, "error");
     }
   };
 
@@ -515,10 +522,9 @@ export default function FeaturedServicesManagementPage() {
       batch.update(swapRef, { displayOrder: currentOrder, updatedAt: serverTimestamp() });
 
       await batch.commit();
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore reorder notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore reorder error:", err.message);
+      addToast(`Failed to reorder in Firestore: ${err.message}`, "error");
     }
   };
 
@@ -543,6 +549,14 @@ export default function FeaturedServicesManagementPage() {
     // Background Firestore & Storage deletion
     try {
       await deleteDoc(doc(db, "featuredServices", srv.id));
+      await addLog(
+        "FEATURED_SERVICE_DELETED",
+        srv.name,
+        "Featured Service",
+        `Deleted featured service "${srv.name}".`,
+        "Warning",
+        { targetId: srv.id }
+      );
 
       if (srv.imageUrl && srv.imageUrl.includes("firebasestorage.googleapis.com")) {
         try {
@@ -552,10 +566,9 @@ export default function FeaturedServicesManagementPage() {
           // ignore storage delete errors
         }
       }
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore delete notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore delete error:", err.message);
+      addToast(`Failed to delete from Firestore: ${err.message}`, "error");
     }
   };
 
@@ -595,10 +608,9 @@ export default function FeaturedServicesManagementPage() {
         );
       }
       await batch.commit();
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore seeding notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore seeding error:", err.message);
+      addToast(`Failed seeding to Firestore: ${err.message}`, "error");
     } finally {
       setIsSeeding(false);
     }
@@ -634,35 +646,13 @@ export default function FeaturedServicesManagementPage() {
         );
       }
       await batch.commit();
-      setFirestoreNotice(false);
       addToast(`Successfully synced ${services.length} services to Cloud Firestore!`, "success");
     } catch (err) {
-      console.warn("Firestore sync-all notice:", err.message);
-      setFirestoreNotice(true);
-      addToast(`Sync notice: ${err.message}. Please verify Firestore rules in Firebase Console.`, "info");
+      console.warn("Firestore sync-all error:", err.message);
+      addToast(`Sync failed: ${err.message}`, "error");
     } finally {
       setIsSyncing(false);
     }
-  };
-
-  // Copy Firestore Security Rules to Clipboard
-  const handleCopyRules = () => {
-    const rulesSnippet = `// Firestore Security Rules for Featured Services & Sliders
-match /featuredServices/{serviceId} {
-  allow read, write: if true;
-}
-match /homeSliders/{sliderId} {
-  allow read, write: if true;
-  match /clicks/{clickId} {
-    allow read, write: if true;
-  }
-}`;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(rulesSnippet);
-    }
-    setCopiedRules(true);
-    addToast("Rules copied! Paste into Firebase Console -> Rules -> Publish.", "success");
-    setTimeout(() => setCopiedRules(false), 3500);
   };
 
   return (
@@ -709,30 +699,6 @@ match /homeSliders/{sliderId} {
           </div>
         }
       />
-
-      {/* Cloud Firestore Sync Notice Banner */}
-      {firestoreNotice && (
-        <div className="bg-[#FEF6E9] border border-[#F3C97E] rounded-2xl p-4 text-xs text-[#7A4B00] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 animate-fadeIn">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-[#B96F45] shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-[#292824]">Cloud Firestore Rules Notice</p>
-              <p className="text-[#65635E] mt-0.5">
-                Featured services are active and saved in Super Admin. To enable live sync with the Customer Flutter App, publish the rules in Firebase Console.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleCopyRules}
-              className="px-3.5 py-2 bg-[#B96F45] hover:bg-[#9F5935] text-white font-medium rounded-xl transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{copiedRules ? "Rules Copied!" : "Copy Firestore Rules"}</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* KPI Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -925,11 +891,10 @@ match /homeSliders/{sliderId} {
                   {/* Active Toggle Switch */}
                   <button
                     onClick={() => handleToggleActive(srv)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                      srv.isActive
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${srv.isActive
                         ? "bg-[#EBF5EE] text-[#2D6A4F] border-[#CDE5D6] hover:bg-[#e0f0e5]"
                         : "bg-[#FEF6E9] text-[#9A6700] border-[#F6E1C4] hover:bg-[#fbedd5]"
-                    }`}
+                      }`}
                   >
                     {srv.isActive ? "Deactivate" : "Activate"}
                   </button>

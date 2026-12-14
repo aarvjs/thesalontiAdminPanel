@@ -21,7 +21,10 @@ import ConfirmationModal from "../../../../components/ui/ConfirmationModal";
 import DocumentPreviewModal from "../../../../components/ui/DocumentPreviewModal";
 import { useAdmin } from "../../../../context/AdminContext";
 import { formatDate, formatDateTime } from "../../../../lib/utils";
-import { FEATURE_MODULES } from "../../../../lib/constants";
+import {
+  FEATURE_MODULES,
+  normalizeEnabledFeatures,
+} from "../../../../lib/constants";
 
 export default function PartnerDetailsPage({ params }) {
   // Unwrap Next.js 16 params
@@ -71,11 +74,15 @@ export default function PartnerDetailsPage({ params }) {
     );
   }
 
-  // Related data
+  // Related real data from Firestore
   const partnerSalons = salons.filter((s) => s.partnerId === partner.id);
-  const partnerBranches = branches.filter((b) => b.salonId === partnerSalons[0]?.id);
+  const partnerBranches = branches.filter((b) => b.partnerId === partner.id);
   const partnerLogs = logs.filter(
-    (l) => l.target.includes(partner.name) || l.target.includes(partner.id)
+    (l) =>
+      l.targetId === partner.id ||
+      l.target.includes(partner.name) ||
+      l.target.includes(partner.businessName) ||
+      l.target.includes(partner.id)
   );
 
   const handleConfirmAction = (reason) => {
@@ -143,23 +150,23 @@ export default function PartnerDetailsPage({ params }) {
             </button>
           )}
 
-          {partner.accountStatus === "Active" ? (
+          {partner.accountStatus !== "Suspended" ? (
             <button
               type="button"
               onClick={() => setModalState({ isOpen: true, action: "suspend" })}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B3392E] bg-white border border-[#E9E4DB] rounded-xl hover:bg-[#FDECEB] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#B3392E] bg-[#FDECEB] border border-[#F7C2BE] rounded-xl hover:bg-[#FADBD8] transition-colors cursor-pointer"
             >
               <Ban className="w-4 h-4" />
-              <span>Suspend</span>
+              <span>Suspend Account</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={() => setModalState({ isOpen: true, action: "reactivate" })}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D6A4F] bg-[#EBF5EE] border border-[#C6E2D0] rounded-xl hover:bg-[#DCEDE2] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2D6A4F] bg-[#EBF5EE] border border-[#C6E2D0] rounded-xl hover:bg-[#DCEDE2] transition-colors cursor-pointer"
             >
               <CheckCircle className="w-4 h-4" />
-              <span>Reactivate</span>
+              <span>Reactivate Account</span>
             </button>
           )}
         </div>
@@ -210,10 +217,10 @@ export default function PartnerDetailsPage({ params }) {
           <div className="grid grid-cols-3 gap-3 border-t md:border-t-0 md:border-l border-[#F3EFE8] pt-4 md:pt-0 md:pl-6 shrink-0 text-center">
             <div className="px-3">
               <span className="text-[11px] text-[#77746E] uppercase font-bold block">
-                Branches
+                Salons
               </span>
               <span className="text-xl font-bold text-[#292824] mt-0.5 block">
-                {partner.branchCount || partnerBranches.length || 1}
+                {partnerSalons.length}
               </span>
             </div>
             <div className="px-3">
@@ -221,7 +228,7 @@ export default function PartnerDetailsPage({ params }) {
                 Bookings
               </span>
               <span className="text-xl font-bold text-[#292824] mt-0.5 block">
-                {partner.totalBookings || 0}
+                {partner.totalBookings ?? 0}
               </span>
             </div>
             <div className="px-3">
@@ -229,7 +236,7 @@ export default function PartnerDetailsPage({ params }) {
                 Rating
               </span>
               <span className="text-xl font-bold text-[#B96F45] mt-0.5 block">
-                ⭐ {partner.rating || "4.8"}
+                {partner.rating ? `⭐ ${partner.rating}` : "—"}
               </span>
             </div>
           </div>
@@ -348,7 +355,8 @@ export default function PartnerDetailsPage({ params }) {
 
             <div className="space-y-2">
               {FEATURE_MODULES.map((mod) => {
-                const isEnabled = !!partner.enabledFeatures?.[mod.key];
+                const normalized = normalizeEnabledFeatures(partner.enabledFeatures);
+                const isEnabled = Boolean(normalized[mod.key]);
                 return (
                   <div
                     key={mod.key}

@@ -20,6 +20,10 @@ export default function SalonsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 5;
 
+  const cities = useMemo(() => {
+    return Array.from(new Set(salons.map((s) => s.city).filter(Boolean)));
+  }, [salons]);
+
   const filteredSalons = useMemo(() => {
     return salons.filter((s) => {
       const matchSearch =
@@ -75,8 +79,7 @@ export default function SalonsPage() {
             }}
             options={[
               { value: "ALL", label: "All Cities" },
-              { value: "Kanpur", label: "Kanpur" },
-              { value: "Gurugram", label: "Gurugram" },
+              ...cities.map((c) => ({ value: c, label: c })),
             ]}
           />
 
@@ -90,6 +93,7 @@ export default function SalonsPage() {
               { value: "ALL", label: "All Statuses" },
               { value: "Active", label: "Active" },
               { value: "Inactive", label: "Inactive" },
+              { value: "Suspended", label: "Suspended" },
             ]}
           />
         </div>

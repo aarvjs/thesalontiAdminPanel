@@ -1,0 +1,328 @@
+// test-production-update.cjs
+// Automated verification suite for The Salon Times production update:
+// 1. Gender toggle removal & automatic profile gender sync
+// 2. Partner dashboard navigation hierarchy simplification
+// 3. Super Admin featured services integration with Partner salon creation & Customer salon discovery
+
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+
+let passedTests = 0;
+let totalTests = 0;
+
+function runTest(name, fn) {
+  totalTests++;
+  try {
+    fn();
+    console.log(`[PASS] ${name}`);
+    passedTests++;
+  } catch (err) {
+    console.error(`[FAIL] ${name}: ${err.message}`);
+  }
+}
+
+const rootDir = path.resolve(__dirname, '..', '..');
+const theSalonDir = path.join(rootDir, 'thesalon');
+
+console.log('--- STARTING PRODUCTION UPDATE TEST SUITE ---\n');
+
+// --------------------------------------------------------------------------
+// TEST 1: Manual Gender Toggle Removal
+// --------------------------------------------------------------------------
+runTest('1.1 Customer Drawer has manual gender switch removed', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/customer/home/widgets/customer_drawer.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(!content.includes('_handleGenderSwitch'), 'customer_drawer.dart should not contain _handleGenderSwitch');
+  assert(!content.includes('STYLE EXPERIENCE'), 'customer_drawer.dart should not contain STYLE EXPERIENCE container');
+  assert(!content.includes('_isSwitchingGender'), 'customer_drawer.dart should not contain _isSwitchingGender');
+});
+
+runTest('1.2 Customer Profile Screen has manual gender switch card removed', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/customer/profile/screens/profile_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(!content.includes('_buildGenderSwitchCard'), 'profile_screen.dart should not contain _buildGenderSwitchCard');
+  assert(!content.includes('_isUpdatingGender'), 'profile_screen.dart should not contain _isUpdatingGender');
+});
+
+runTest('1.3 Customer Home Screen automatically syncs theme from profile gender', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/customer/home/screens/customer_home_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('CustomerProfileService.instance.currentProfile'), 'customer_home_screen.dart should read gender from CustomerProfileService');
+  assert(content.includes('customerMale'), 'customer_home_screen.dart should set customerMale');
+  assert(content.includes('customerFemale'), 'customer_home_screen.dart should set customerFemale');
+});
+
+// --------------------------------------------------------------------------
+// TEST 2: Partner Dashboard Navigation Hierarchy Simplification
+// --------------------------------------------------------------------------
+runTest('2.1 Partner Bottom Navigation has 5 clean tabs', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/navigation/partner_bottom_navigation.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes("'Dashboard'"), 'Should contain Dashboard tab');
+  assert(content.includes("'My Salons'"), 'Should contain My Salons tab');
+  assert(content.includes("'Bookings'"), 'Should contain Bookings tab');
+  assert(content.includes("'Earnings'"), 'Should contain Earnings tab');
+  assert(content.includes("'Profile'"), 'Should contain Profile tab');
+});
+
+runTest('2.2 Partner Navigation Shell maps the 5 main tabs', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/navigation/partner_navigation_shell.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('PartnerDashboardScreen'), 'Shell must contain PartnerDashboardScreen');
+  assert(content.includes('BranchesScreen'), 'Shell must contain BranchesScreen under My Salons');
+  assert(content.includes('PartnerBookingsScreen'), 'Shell must contain PartnerBookingsScreen');
+  assert(content.includes('EarningsScreen'), 'Shell must contain EarningsScreen');
+  assert(content.includes('PartnerProfileScreen'), 'Shell must contain PartnerProfileScreen');
+});
+
+runTest('2.3 Partner Drawer is simplified to 6 core menu options', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/navigation/partner_drawer.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes("'Dashboard'"), 'Drawer must contain Dashboard');
+  assert(content.includes("'My Salons'"), 'Drawer must contain My Salons');
+  assert(content.includes("'Bookings'"), 'Drawer must contain Bookings');
+  assert(content.includes("'Earnings'"), 'Drawer must contain Earnings');
+  assert(content.includes("'Profile'"), 'Drawer must contain Profile');
+  assert(content.includes("'Settings & Verification'"), 'Drawer must contain Settings & Verification');
+  // Should NOT contain standalone individual branches/home service as top level menu items
+  assert(!content.includes("'Salon Branches'"), 'Drawer should not have separate Salon Branches option');
+  assert(!content.includes("'Salon Services'"), 'Drawer should not have separate Salon Services option');
+});
+
+runTest('2.4 Salon Details Screen has comprehensive 5-tab management scoped to salon', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/salon/screens/salon_details_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('Overview'), 'SalonDetailsScreen must have Overview tab');
+  assert(content.includes('Services'), 'SalonDetailsScreen must have Services tab');
+  assert(content.includes('Staff & Manager'), 'SalonDetailsScreen must have Staff & Manager tab');
+  assert(content.includes('Hours & Location'), 'SalonDetailsScreen must have Hours & Location tab');
+  assert(content.includes('Home Service'), 'SalonDetailsScreen must have Home Service tab');
+  assert(content.includes('offeredFeaturedServiceIds'), 'SalonDetailsScreen must display mapped offeredFeaturedServiceIds');
+});
+
+// --------------------------------------------------------------------------
+// TEST 3: Super Admin Featured Services Connected with Partner & Customer
+// --------------------------------------------------------------------------
+runTest('3.1 Partner models support offeredFeaturedServiceIds', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/models/partner_models.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('final List<String> offeredFeaturedServiceIds;'), 'Partner models must declare offeredFeaturedServiceIds');
+  assert(content.includes("'offeredFeaturedServiceIds': offeredFeaturedServiceIds"), 'toMap must include offeredFeaturedServiceIds');
+  assert(content.includes("map['offeredFeaturedServiceIds']"), 'fromMap must deserialize offeredFeaturedServiceIds');
+});
+
+runTest('3.2 Customer SalonModel supports offeredFeaturedServiceIds', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/customer/home/models/salon_model.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('final List<String> offeredFeaturedServiceIds;'), 'Customer SalonModel must declare offeredFeaturedServiceIds');
+  assert(content.includes("data['offeredFeaturedServiceIds']"), 'Customer fromFirestore must deserialize offeredFeaturedServiceIds');
+});
+
+runTest('3.3 CreateSalonScreen streams featured services, provides "Select Salon Services" and "+ Add Custom"', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/onboarding/screens/create_salon_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('Select Salon Services'), 'CreateSalonScreen must have "Select Salon Services" header');
+  assert(content.includes('streamActiveFeaturedServices'), 'CreateSalonScreen must stream active featured services from Firebase');
+  assert(content.includes('_selectedFeaturedServiceIds'), 'CreateSalonScreen must maintain _selectedFeaturedServiceIds');
+  assert(content.includes('Custom Salon Services'), 'CreateSalonScreen must have "Custom Salon Services" header');
+  assert(content.includes('_showAddCustomServiceBottomSheet'), 'CreateSalonScreen must provide bottom sheet to add custom services');
+  assert(content.includes('offeredFeaturedServiceIds: allOfferedIds.toList()'), 'CreateSalonScreen must save offeredFeaturedServiceIds on new SalonModel');
+});
+
+runTest('3.4 FeaturedServiceService.doesSalonOfferService strict filtering logic test', () => {
+  // Simulate the discovery filtering algorithm directly:
+  function simulateDoesSalonOfferService(salon, featuredService) {
+    const fsIdLower = featuredService.id.trim().toLowerCase();
+    const fsNameLower = featuredService.name.trim().toLowerCase();
+    const fsSlug = fsNameLower.replace(/\s+/g, '_');
+
+    if (salon.offeredFeaturedServiceIds && salon.offeredFeaturedServiceIds.length > 0) {
+      for (const off of salon.offeredFeaturedServiceIds) {
+        const offLower = off.trim().toLowerCase();
+        const offSlug = offLower.replace('fs_', '').replace(/\s+/g, '_');
+        if (offLower === fsIdLower || offLower === fsNameLower || offSlug === fsSlug || offSlug === fsNameLower) {
+          return true;
+        }
+      }
+    }
+    const searchTerms = [fsNameLower, featuredService.category.trim().toLowerCase()];
+    if (salon.services && Array.isArray(salon.services)) {
+      for (const s of salon.services) {
+        const sName = (s.name || '').trim().toLowerCase();
+        const sCat = (s.category || '').trim().toLowerCase();
+        for (const term of searchTerms) {
+          if (sName === term || (term.length > 3 && sName.includes(term))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  const haircutService = { id: 'fs_haircut', name: 'Haircut', category: 'Haircut' };
+  const facialService = { id: 'fs_facial', name: 'Facial', category: 'Facial' };
+  const hairColourService = { id: 'fs_hair_colour', name: 'Hair Colour', category: 'Hair Colour' };
+
+  // Salon A selected Haircut and Hair Styling
+  const salonA = {
+    id: 'salon_a',
+    name: 'Salon A (Hair Specialists)',
+    category: 'Unisex Salon',
+    offeredFeaturedServiceIds: ['fs_haircut', 'haircut'],
+    services: [{ id: 'srv_1', name: 'Precision Haircut' }],
+  };
+
+  // Salon B selected Hair Colour and Facial
+  const salonB = {
+    id: 'salon_b',
+    name: 'Salon B (Skin & Colour Studio)',
+    category: 'Unisex Salon',
+    offeredFeaturedServiceIds: ['fs_hair_colour', 'fs_facial'],
+    services: [{ id: 'srv_2', name: 'Hydra Facial' }],
+  };
+
+  // Scenario 1: Customer clicks "Haircut"
+  const haircutSalons = [salonA, salonB].filter(salon => simulateDoesSalonOfferService(salon, haircutService));
+  assert(haircutSalons.some(s => s.id === 'salon_a'), 'Salon A MUST be returned for Haircut');
+  assert(!haircutSalons.some(s => s.id === 'salon_b'), 'Salon B MUST NOT be returned for Haircut');
+
+  // Scenario 2: Customer clicks "Facial"
+  const facialSalons = [salonA, salonB].filter(salon => simulateDoesSalonOfferService(salon, facialService));
+  assert(!facialSalons.some(s => s.id === 'salon_a'), 'Salon A MUST NOT be returned for Facial');
+  assert(facialSalons.some(s => s.id === 'salon_b'), 'Salon B MUST be returned for Facial');
+
+  // Scenario 3: Customer clicks "Hair Colour"
+  const colourSalons = [salonA, salonB].filter(salon => simulateDoesSalonOfferService(salon, hairColourService));
+  assert(!colourSalons.some(s => s.id === 'salon_a'), 'Salon A MUST NOT be returned for Hair Colour');
+  assert(colourSalons.some(s => s.id === 'salon_b'), 'Salon B MUST be returned for Hair Colour');
+});
+
+// --------------------------------------------------------------------------
+// TEST 4: UI Overflow Checks (No 52px, 90px, 125px overflow banners)
+// --------------------------------------------------------------------------
+runTest('4.1 Partner Bottom Navigation items are wrapped in Expanded to prevent 52px overflow', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/navigation/partner_bottom_navigation.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('Expanded('), 'Bottom nav items must be wrapped in Expanded');
+  assert(content.includes('FittedBox('), 'Bottom nav labels must use FittedBox');
+});
+
+runTest('4.2 Create Salon Screen headers are wrapped in Expanded to prevent 90px & 125px overflow', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/partner/onboarding/screens/create_salon_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('Select Salon Services'), 'Must include Select Salon Services');
+  assert(content.includes('Custom Salon Services'), 'Must include Custom Salon Services');
+  // Check that header columns are inside Expanded
+  assert(content.includes('Expanded(\n              child: Column(\n                crossAxisAlignment: CrossAxisAlignment.start,\n                children: [\n                  const Text(\n                    \'Select Salon Services\''), 'Select Salon Services column must be in Expanded');
+});
+
+runTest('4.3 Service Discovery Screen dynamically syncs fresh Firestore salons', () => {
+  const filePath = path.join(theSalonDir, 'lib/features/customer/explore/screens/service_discovery_screen.dart');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(content.includes('fetchNearbySalonsFromFirestore'), 'ServiceDiscoveryScreen must call fetchNearbySalonsFromFirestore');
+  assert(content.includes('PartnerState.instance.salons'), 'ServiceDiscoveryScreen must merge PartnerState salons');
+});
+
+// --------------------------------------------------------------------------
+// TEST 5: Partner Feature Permissions, Real-Time Suspension & Real Audit Logs
+// --------------------------------------------------------------------------
+const theAdminDir = path.join(rootDir, 'theadmin');
+
+runTest('5.1 AdminContext uses 100% live Firestore streams with zero static INITIAL_* data', () => {
+  const filePath = path.join(theAdminDir, 'context/AdminContext.js');
+  const content = fs.readFileSync(filePath, 'utf8');
+  assert(!content.includes('INITIAL_SALONS'), 'AdminContext must not use static INITIAL_SALONS');
+  assert(!content.includes('INITIAL_BRANCHES'), 'AdminContext must not use static INITIAL_BRANCHES');
+  assert(!content.includes('INITIAL_BOOKINGS'), 'AdminContext must not use static INITIAL_BOOKINGS');
+  assert(!content.includes('INITIAL_SERVICES'), 'AdminContext must not use static INITIAL_SERVICES');
+  assert(!content.includes('INITIAL_CUSTOMERS'), 'AdminContext must not use static INITIAL_CUSTOMERS');
+  assert(!content.includes('INITIAL_LOGS'), 'AdminContext must not use static INITIAL_LOGS');
+  assert(content.includes('collection(db, "activity_logs")'), 'AdminContext must stream/write real activity_logs');
+  assert(content.includes('normalizeEnabledFeatures'), 'AdminContext must normalize all 10 feature module flags');
+});
+
+runTest('5.2 Admin feature module keys match Flutter PartnerFeatureKeys 1:1', () => {
+  const adminConst = fs.readFileSync(path.join(theAdminDir, 'lib/constants.js'), 'utf8');
+  const flutterModels = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/models/partner_models.dart'), 'utf8');
+  const keys = [
+    'salonProfile',
+    'branchManagement',
+    'serviceManagement',
+    'staffManagement',
+    'appointmentManagement',
+    'bookingManagement',
+    'homeService',
+    'offersDiscounts',
+    'earningsReports',
+    'customerReviews',
+  ];
+  for (const key of keys) {
+    assert(adminConst.includes(`key: "${key}"`), `constants.js must include ${key}`);
+    assert(flutterModels.includes(`'${key}'`), `partner_models.dart must include ${key}`);
+  }
+});
+
+runTest('5.3 Admin suspendPartner & reactivatePartner sync partner & salon suspension in Firestore', () => {
+  const contextContent = fs.readFileSync(path.join(theAdminDir, 'context/AdminContext.js'), 'utf8');
+  const partnersPage = fs.readFileSync(path.join(theAdminDir, 'app/admin/partners/page.js'), 'utf8');
+  assert(contextContent.includes('accountStatus: "Suspended"'), 'suspendPartner must set accountStatus: Suspended');
+  assert(contextContent.includes('suspensionReason: cleanReason'), 'suspendPartner must store suspensionReason');
+  assert(contextContent.includes('syncPartnerSuspensionToSalons'), 'suspendPartner must sync suspension to salons');
+  assert(partnersPage.includes('!isSuspended ?'), 'Partners table must show Suspend button for non-suspended partners');
+});
+
+runTest('5.4 Flutter PartnerState streams partners/{uid} real-time & enforces suspension immediately', () => {
+  const partnerState = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/data/partner_state.dart'), 'utf8');
+  const navShell = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/navigation/partner_navigation_shell.dart'), 'utf8');
+  const guards = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/widgets/partner_access_guards.dart'), 'utf8');
+  const custLoc = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/services/customer_location_state.dart'), 'utf8');
+
+  assert(partnerState.includes('watchPartnerProfile'), 'PartnerState must subscribe to real-time watchPartnerProfile');
+  assert(navShell.includes('partner.isSuspended') && navShell.includes('PartnerSuspendedView'), 'PartnerNavigationShell must immediately lock when suspended');
+  assert(guards.includes('PartnerFeatureDisabledView'), 'Guards must include PartnerFeatureDisabledView');
+  assert(custLoc.includes("data['isPartnerSuspended'] == true"), 'CustomerLocationState must hide suspended partner salons');
+});
+
+runTest('5.5 All major Partner screens enforce Admin feature permissions via guards', () => {
+  const checks = [
+    ['lib/features/partner/dashboard/screens/partner_dashboard_screen.dart', 'canOfferHomeService'],
+    ['lib/features/partner/salon/screens/branches_screen.dart', 'canManageBranches'],
+    ['lib/features/partner/salon/screens/salon_details_screen.dart', 'canManageServices'],
+    ['lib/features/partner/salon/screens/edit_salon_screen.dart', 'PartnerFeatureKeys.salonProfile'],
+    ['lib/features/partner/services/screens/services_screen.dart', 'canManageServices'],
+    ['lib/features/partner/services/screens/add_service_screen.dart', 'canUseOffersDiscounts'],
+    ['lib/features/partner/staff/screens/staff_screen.dart', 'canManageStaff'],
+    ['lib/features/partner/onboarding/screens/create_branch_manager_screen.dart', 'PartnerFeatureKeys.staffManagement'],
+    ['lib/features/partner/home_service/screens/home_service_settings_screen.dart', 'PartnerFeatureKeys.homeService'],
+    ['lib/features/partner/earnings/screens/earnings_screen.dart', 'canViewEarnings'],
+    ['lib/features/partner/bookings/screens/partner_bookings_screen.dart', 'canManageBookings'],
+    ['lib/features/partner/bookings/screens/booking_details_screen.dart', 'canManageAppointments'],
+    ['lib/features/partner/profile/screens/partner_profile_screen.dart', 'canViewCustomerReviews'],
+  ];
+  for (const [rel, token] of checks) {
+    const content = fs.readFileSync(path.join(theSalonDir, rel), 'utf8');
+    assert(content.includes(token), `${rel} must check ${token}`);
+  }
+});
+
+runTest('5.6 Firestore rules cover activity_logs, platform_settings & super admin partner moderation', () => {
+  const rules = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert(rules.includes('match /activity_logs/{logId}'), 'firestore.rules must configure activity_logs');
+  assert(rules.includes('allow update, delete: if false;'), 'activity_logs must be append-only');
+  assert(rules.includes('match /system/platform_settings'), 'firestore.rules must configure platform_settings');
+});
+
+// --------------------------------------------------------------------------
+// TEST SUMMARY
+// --------------------------------------------------------------------------
+console.log(`\n========================================`);
+console.log(`TEST RESULTS: ${passedTests}/${totalTests} Passed (${Math.round((passedTests / totalTests) * 100)}%)`);
+console.log(`========================================\n`);
+
+if (passedTests === totalTests) {
+  process.exit(0);
+} else {
+  process.exit(1);
+}

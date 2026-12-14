@@ -6,6 +6,7 @@ import React, {
   useState,
   useEffect,
   useCallback,
+  useMemo,
 } from "react";
 import {
   onAuthStateChanged,
@@ -15,31 +16,37 @@ import {
 import {
   doc,
   getDoc,
+  getDocs,
   updateDoc,
   setDoc,
+  addDoc,
   collection,
+  query,
+  where,
+  orderBy,
+  limit,
   onSnapshot,
   serverTimestamp,
+  writeBatch,
 } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
-import { INITIAL_SALONS } from "../data/salons-data";
-import { INITIAL_BRANCHES } from "../data/branches-data";
-import { INITIAL_BOOKINGS } from "../data/bookings-data";
-import { INITIAL_SERVICES } from "../data/services-data";
-import { INITIAL_CUSTOMERS } from "../data/customers-data";
-import { INITIAL_LOGS } from "../data/activity-logs-data";
+import {
+  FEATURE_MODULES,
+  normalizeEnabledFeatures,
+} from "../lib/constants";
 
 const AdminContext = createContext(null);
 
+function parseFirestoreDate(val) {
+  if (!val) return null;
+  if (typeof val?.toDate === "function") return val.toDate().toISOString();
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === "number") return new Date(val).toISOString();
+  return String(val);
+}
+
 // Helper to normalize and format Firestore partner documents
 function formatPartnerDoc(id, data) {
-  const parseDate = (val) => {
-    if (!val) return null;
-    if (val.toDate) return val.toDate().toISOString();
-    if (val instanceof Date) return val.toISOString();
-    return val;
-  };
-
   const normalizeStatus = (val) => {
     if (!val) return "Draft";
     const s = String(val).toLowerCase().replace(/-/g, "_").replace(/ /g, "_");
@@ -58,7 +65,9 @@ function formatPartnerDoc(id, data) {
     if (s === "approved" || s === "verified") return "Approved";
     if (s === "rejected") return "Rejected";
     if (s === "underreview" || s === "under_review") return "Under Review";
-    if (s === "resubmission_requested" || s === "needs_info") return "Resubmission Requested";
+    if (s === "resubmission_requested" || s === "needs_info") {
+      return "Resubmission Requested";
+    }
     return "Submitted";
   };
 
@@ -80,8 +89,15 @@ function formatPartnerDoc(id, data) {
         fileUrl: d.fileUrl || d.url || null,
         url: d.fileUrl || d.url || null,
         fileSize: d.fileSize || null,
-        size: d.fileSize ? formatBytes(d.fileSize) : (d.size || "1.2 MB"),
-        uploadDate: parseDate(d.uploadDate) || parseDate(data.submittedAt) || parseDate(data.createdAt),
+        size: d.fileSize ? formatBytes(d.fileSize) : d.size || "Uploaded",
+        uploadDate:
+          parseFirestoreDate(d.uploadDate) ||
+          parseFirestoreDate(data.submittedAt) ||
+          parseFirestoreDate(data.createdAt),
+        submittedDate:
+          parseFirestoreDate(d.uploadDate) ||
+          parseFirestoreDate(data.submittedAt) ||
+          parseFirestoreDate(data.createdAt),
         status: normalizeDocStatus(d.status),
         reviewNotes: d.reviewNotes || null,
       }))
@@ -90,10 +106,25 @@ function formatPartnerDoc(id, data) {
   const rawStatus = data.verificationStatus || "not_submitted";
   const displayStatus = normalizeStatus(rawStatus);
 
+  let normalizedAccountStatus = data.accountStatus;
+  if (normalizedAccountStatus) {
+    const lowerAcc = String(normalizedAccountStatus).trim().toLowerCase();
+    if (lowerAcc === "suspended") normalizedAccountStatus = "Suspended";
+    else if (lowerAcc === "active") normalizedAccountStatus = "Active";
+    else if (lowerAcc === "rejected") normalizedAccountStatus = "Rejected";
+    else if (lowerAcc === "under review" || lowerAcc === "under_review") {
+      normalizedAccountStatus = "Under Review";
+    }
+  } else {
+    if (displayStatus === "Approved") normalizedAccountStatus = "Active";
+    else if (displayStatus === "Rejected") normalizedAccountStatus = "Rejected";
+    else normalizedAccountStatus = "Under Review";
+  }
+
   return {
-    id: id,
+    id,
     uid: id,
-    name: data.fullName || data.name || data.legalName || "Partner Applicant",
+    name: data.fullName || data.name || data.legalName || "Salon Partner",
     fullName: data.fullName || data.name || "",
     legalName: data.legalName || data.fullName || "",
     businessName: data.businessName || "Registered Salon",
@@ -103,26 +134,40 @@ function formatPartnerDoc(id, data) {
     businessType: data.businessType || "Proprietorship",
     regNumber: data.regNumber || "",
     businessAddress: data.businessAddress || "",
-    city: data.city || data.businessAddress?.split(",")?.slice(-2)?.[0]?.trim() || "Kanpur",
+    city:
+      data.city ||
+      data.businessAddress?.split(",")?.slice(-2)?.[0]?.trim() ||
+      "Unassigned",
+    businessModel: data.businessModel || "both",
+    activeBusinessModel: data.activeBusinessModel || data.businessModel || "both",
     verificationStatus: displayStatus,
     rawVerificationStatus: rawStatus,
-    accountStatus: data.accountStatus || (displayStatus === "Approved" ? "Active" : "Under Review"),
+    accountStatus: normalizedAccountStatus,
+    suspensionReason: data.suspensionReason || null,
+    suspendedAt: parseFirestoreDate(data.suspendedAt),
+    suspendedBy: data.suspendedBy || null,
     rejectionReason: data.rejectionReason || null,
-    submittedAt: parseDate(data.submittedAt) || parseDate(data.createdAt),
-    reviewedAt: parseDate(data.reviewedAt),
+    submittedAt:
+      parseFirestoreDate(data.submittedAt) || parseFirestoreDate(data.createdAt),
+    registrationDate:
+      parseFirestoreDate(data.createdAt) || parseFirestoreDate(data.submittedAt),
+    reviewedAt: parseFirestoreDate(data.reviewedAt),
     reviewedBy: data.reviewedBy || null,
     reviewerEmail: data.reviewerEmail || null,
-    createdAt: parseDate(data.createdAt),
-    updatedAt: parseDate(data.updatedAt),
+    createdAt: parseFirestoreDate(data.createdAt),
+    updatedAt: parseFirestoreDate(data.updatedAt),
     documents: docs,
-    enabledFeatures: data.enabledFeatures || {
-      homeService: true,
-      staffManagement: true,
-      customPackages: true,
-      instantPayout: false,
-      marketingCampaigns: false,
-    },
+    enabledFeatures: normalizeEnabledFeatures(data.enabledFeatures),
   };
+}
+
+function normalizeBookingStatus(raw) {
+  const s = String(raw || "pending").trim().toLowerCase();
+  if (s === "confirmed") return "Confirmed";
+  if (s === "completed") return "Completed";
+  if (s === "cancelled" || s === "canceled") return "Cancelled";
+  if (s === "rescheduled") return "Rescheduled";
+  return "Pending";
 }
 
 export function AdminProvider({ children }) {
@@ -132,39 +177,20 @@ export function AdminProvider({ children }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [isSetupComplete, setIsSetupComplete] = useState(null);
 
-  // Live Firestore Partners State
-  const [partners, setPartners] = useState([]);
+  // Live Firestore States (100% Real-time, zero static data)
+  const [rawPartners, setRawPartners] = useState([]);
   const [partnersLoading, setPartnersLoading] = useState(true);
   const [partnersError, setPartnersError] = useState(null);
 
-  // Platform operational state
-  const [salons, setSalons] = useState(INITIAL_SALONS);
-  const [branches] = useState(INITIAL_BRANCHES);
-  const [bookings, setBookings] = useState(INITIAL_BOOKINGS);
-  const [services, setServices] = useState(INITIAL_SERVICES);
-  const [customers, setCustomers] = useState(INITIAL_CUSTOMERS);
-  const [logs, setLogs] = useState(INITIAL_LOGS);
+  const [rawSalons, setRawSalons] = useState([]);
+  const [rawManagers, setRawManagers] = useState([]);
+  const [rawBookings, setRawBookings] = useState([]);
+  const [rawCustomers, setRawCustomers] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(true);
+
   const [toasts, setToasts] = useState([]);
-  const [notifications, setNotifications] = useState([
-    {
-      id: "ntf-1",
-      title: "New partner registration submitted",
-      time: "15m ago",
-      read: false,
-    },
-    {
-      id: "ntf-2",
-      title: "Partner verification document inspection pending",
-      time: "1h ago",
-      read: false,
-    },
-    {
-      id: "ntf-3",
-      title: "Doorstep booking BKG-903 confirmed in Kanpur",
-      time: "2h ago",
-      read: true,
-    },
-  ]);
+  const [readNotifIds, setReadNotifIds] = useState([]);
 
   const [platformSettings, setPlatformSettings] = useState({
     platformName: "The Salon Times",
@@ -205,7 +231,12 @@ export function AdminProvider({ children }) {
 
   // Listen to Firebase Auth state
   useEffect(() => {
-    checkSetupStatus();
+    let active = true;
+    getDoc(doc(db, "system", "admin_setup"))
+      .then((snap) => {
+        if (active) setIsSetupComplete(snap.exists());
+      })
+      .catch(() => {});
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
@@ -222,7 +253,8 @@ export function AdminProvider({ children }) {
               email: user.email,
               role: "Super Administrator",
               actualRole: adminData.role,
-              department: adminData.department || "Executive Platform Administration",
+              department:
+                adminData.department || "Executive Platform Administration",
               status: adminData.status || "active",
               createdAt: adminData.createdAt,
             });
@@ -240,39 +272,486 @@ export function AdminProvider({ children }) {
       setAuthLoading(false);
     });
 
-    return () => unsubscribe();
-  }, [checkSetupStatus]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
-  // Subscribe to real-time Cloud Firestore 'partners' collection for authorized Super Admin
+  // Subscribe to ALL real-time Cloud Firestore collections for authorized Super Admin
   useEffect(() => {
     if (!currentUser || !currentAdmin) {
-      setPartnersLoading(false);
       return;
     }
 
-    setPartnersLoading(true);
-    setPartnersError(null);
-
-    const partnersColl = collection(db, "partners");
-    const unsubscribe = onSnapshot(
-      partnersColl,
+    // 1. Partners
+    const unsubPartners = onSnapshot(
+      collection(db, "partners"),
       (snapshot) => {
         const list = [];
         snapshot.forEach((docSnap) => {
           list.push(formatPartnerDoc(docSnap.id, docSnap.data()));
         });
-        setPartners(list);
+        list.sort((a, b) => {
+          const ta = new Date(a.createdAt || a.submittedAt || 0).getTime();
+          const tb = new Date(b.createdAt || b.submittedAt || 0).getTime();
+          return tb - ta;
+        });
+        setRawPartners(list);
         setPartnersLoading(false);
       },
       (err) => {
         console.error("Firestore partners onSnapshot error:", err);
-        setPartnersError(err.message || "Failed to load partner applications from Cloud Firestore");
+        setPartnersError(
+          err.message ||
+            "Failed to load partner applications from Cloud Firestore"
+        );
         setPartnersLoading(false);
       }
     );
 
-    return () => unsubscribe();
+    // 2. Salons
+    const unsubSalons = onSnapshot(
+      collection(db, "salons"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (
+            docSnap.id === "featured_services_data" ||
+            d.isSystemDoc === true ||
+            d.isSalon === false
+          ) {
+            return;
+          }
+          list.push({ id: docSnap.id, ...d });
+        });
+        setRawSalons(list);
+      },
+      (err) => {
+        console.warn("Firestore salons notice:", err.message);
+      }
+    );
+
+    // 3. Branch Managers
+    const unsubManagers = onSnapshot(
+      collection(db, "branch_managers"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setRawManagers(list);
+      },
+      (err) => {
+        console.warn("Firestore branch_managers notice:", err.message);
+      }
+    );
+
+    // 4. Bookings
+    const unsubBookings = onSnapshot(
+      collection(db, "bookings"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setRawBookings(list);
+      },
+      (err) => {
+        console.warn("Firestore bookings notice:", err.message);
+      }
+    );
+
+    // 5. Customers
+    const unsubCustomers = onSnapshot(
+      collection(db, "customers"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setRawCustomers(list);
+      },
+      (err) => {
+        console.warn("Firestore customers notice:", err.message);
+      }
+    );
+
+    // 6. Real-time Activity Logs (`activity_logs`)
+    const logsQuery = query(
+      collection(db, "activity_logs"),
+      orderBy("timestamp", "desc"),
+      limit(300)
+    );
+    const unsubLogs = onSnapshot(
+      logsQuery,
+      (snapshot) => {
+        const list = snapshot.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            timestamp:
+              parseFirestoreDate(d.timestamp) || new Date().toISOString(),
+            actor: d.actor || "System",
+            actorUid: d.actorUid || null,
+            actorRole: d.actorRole || "super_admin",
+            action: d.action || "EVENT",
+            target: d.target || "Platform",
+            targetId: d.targetId || null,
+            targetType: d.targetType || "System",
+            details: d.details || "",
+            result: d.result || "Success",
+            metadata: d.metadata || null,
+          };
+        });
+        setLogs(list);
+        setLogsLoading(false);
+      },
+      (err) => {
+        console.warn("Firestore activity_logs notice:", err.message);
+        setLogsLoading(false);
+      }
+    );
+
+    // 7. Platform Settings
+    const unsubSettings = onSnapshot(
+      doc(db, "system", "platform_settings"),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          setPlatformSettings((prev) => ({ ...prev, ...docSnap.data() }));
+        }
+      },
+      (err) => {
+        console.warn("Firestore platform_settings notice:", err.message);
+      }
+    );
+
+    return () => {
+      unsubPartners();
+      unsubSalons();
+      unsubManagers();
+      unsubBookings();
+      unsubCustomers();
+      unsubLogs();
+      unsubSettings();
+    };
   }, [currentUser, currentAdmin]);
+
+  // Derived normalized live collections
+  const bookings = useMemo(() => {
+    const mapped = rawBookings.map((b) => {
+      const bookingDate =
+        parseFirestoreDate(b.appointmentDateTime) ||
+        parseFirestoreDate(b.bookingDate) ||
+        parseFirestoreDate(b.date) ||
+        parseFirestoreDate(b.createdAt) ||
+        new Date().toISOString();
+
+      const rawMode = String(
+        b.serviceMode || b.bookingType || "salonVisit"
+      ).toLowerCase();
+      const serviceMode =
+        rawMode.includes("home") || rawMode === "homeservice"
+          ? "Home Service"
+          : "Salon Visit";
+
+      return {
+        id: b.id,
+        bookingRef: b.bookingRef || b.id,
+        partnerId: b.partnerId || "",
+        salonId: b.salonId || b.branchId || "",
+        salonName: b.salonName || b.branchName || "Salon Outlet",
+        branchName: b.branchName || b.salonName || "Main Branch",
+        customerId: b.customerId || b.userId || "",
+        customerName: b.customerName || "Customer",
+        customerPhone: b.customerPhone || b.phoneNumber || "",
+        serviceName: b.serviceName || "Salon Service",
+        amount: Number(b.amount ?? b.price ?? b.totalAmount ?? 0),
+        serviceMode,
+        status: normalizeBookingStatus(b.status),
+        bookingDate,
+        slotTime:
+          b.slotTime ||
+          b.timeSlot ||
+          new Date(bookingDate).toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        paymentMode: b.paymentMode || b.paymentMethod || "Pay at Salon",
+        stylistName: b.stylistName || "Assigned Stylist",
+        address: b.address || b.customerAddress || "Salon Location",
+        notes: b.notes || b.rescheduledNote || "",
+      };
+    });
+
+    mapped.sort(
+      (a, b) =>
+        new Date(b.bookingDate).getTime() - new Date(a.bookingDate).getTime()
+    );
+    return mapped;
+  }, [rawBookings]);
+
+  const partnerMap = useMemo(() => {
+    const m = {};
+    for (const p of rawPartners) {
+      m[p.id] = p;
+    }
+    return m;
+  }, [rawPartners]);
+
+  const salons = useMemo(() => {
+    return rawSalons.map((s) => {
+      const p = partnerMap[s.partnerId] || null;
+      const isSuspended =
+        s.isPartnerSuspended === true ||
+        String(s.accountStatus || "").toLowerCase() === "suspended" ||
+        p?.accountStatus === "Suspended";
+
+      const isActiveFlag = s.isActive !== false && s.salonStatus !== false;
+      const status = isSuspended
+        ? "Suspended"
+        : isActiveFlag
+        ? "Active"
+        : "Inactive";
+
+      const serviceModes = [];
+      if (s.isHomeServiceEnabled) {
+        serviceModes.push("Salon Visit", "Home Service");
+      } else {
+        serviceModes.push("Salon Visit");
+      }
+
+      const createdIso = parseFirestoreDate(s.createdAt);
+      const establishedYear = createdIso
+        ? new Date(createdIso).getFullYear()
+        : new Date().getFullYear();
+
+      return {
+        id: s.id,
+        salonId: s.salonId || s.id,
+        partnerId: s.partnerId || "",
+        partnerName:
+          s.partnerName || p?.name || p?.businessName || "Salon Partner",
+        name: s.name || s.salonName || "Salon",
+        category: s.category || "Unisex Salon",
+        city: s.city || "Kanpur",
+        address: s.address || "",
+        contactNumber: s.phone || s.contactNumber || p?.phone || "",
+        rating: Number(s.rating || 0) || 4.8,
+        reviewCount: Number(s.reviewCount || 0),
+        branchesCount: Array.isArray(s.branches) && s.branches.length > 0 ? s.branches.length : 1,
+        serviceModes,
+        isHomeServiceEnabled: Boolean(s.isHomeServiceEnabled),
+        isPartnerSuspended: isSuspended,
+        establishedYear,
+        status,
+        raw: s,
+      };
+    });
+  }, [rawSalons, partnerMap]);
+
+  const branches = useMemo(() => {
+    const managerById = {};
+    const managerBySalon = {};
+    for (const mgr of rawManagers) {
+      managerById[mgr.id] = mgr;
+      if (mgr.assignedSalonId) managerBySalon[mgr.assignedSalonId] = mgr;
+      if (mgr.assignedBranchId) managerBySalon[mgr.assignedBranchId] = mgr;
+    }
+
+    return rawSalons.map((s) => {
+      const p = partnerMap[s.partnerId] || null;
+      const mgr =
+        managerById[s.assignedManagerUid] ||
+        managerById[s.managerId] ||
+        managerBySalon[s.id] ||
+        null;
+
+      const isSuspended =
+        s.isPartnerSuspended === true || p?.accountStatus === "Suspended";
+      const isActiveFlag = s.isActive !== false && s.salonStatus !== false;
+      const status = isSuspended
+        ? "Suspended"
+        : isActiveFlag
+        ? "Active"
+        : "Inactive";
+
+      const area =
+        s.area ||
+        (s.address ? s.address.split(",")[0]?.trim() : "") ||
+        s.city ||
+        "Main Area";
+
+      return {
+        id: s.id,
+        salonId: s.id,
+        name: s.name || s.salonName || "Salon Location",
+        salonName: p?.businessName || s.name || "Salon",
+        partnerId: s.partnerId || "",
+        partnerName: p?.name || "Partner",
+        managerName:
+          s.managerName || mgr?.fullName || mgr?.name || "Unassigned",
+        managerPhone: mgr?.phone || mgr?.phoneNumber || s.phone || "—",
+        area,
+        city: s.city || "Kanpur",
+        address: s.address || "",
+        staffCount: Number(s.staffCount || (mgr ? 1 : 0)),
+        openedDate: parseFirestoreDate(s.createdAt)
+          ? new Date(parseFirestoreDate(s.createdAt)).toLocaleDateString()
+          : "Live",
+        status,
+      };
+    });
+  }, [rawSalons, rawManagers, partnerMap]);
+
+  const services = useMemo(() => {
+    const list = [];
+    for (const s of rawSalons) {
+      const p = partnerMap[s.partnerId] || null;
+      const salonName = s.name || s.salonName || "Salon";
+      const partnerName = p?.name || "Partner";
+      const rawSrvs = Array.isArray(s.services) ? s.services : [];
+
+      rawSrvs.forEach((srv, idx) => {
+        if (!srv || typeof srv !== "object") return;
+        const srvId = srv.id || srv.serviceId || `${s.id}_srv_${idx}`;
+        const atSalon = srv.availableAtSalon !== false;
+        const atHome = Boolean(srv.availableAtHome);
+        const serviceMode =
+          atSalon && atHome
+            ? "Both"
+            : atHome
+            ? "Home Service"
+            : "Salon Visit";
+
+        list.push({
+          rowKey: `${s.id}__${srvId}__${idx}`,
+          id: srvId,
+          salonId: s.id,
+          name: srv.name || srv.serviceName || "Salon Service",
+          category: srv.category || "Hair",
+          salonName,
+          partnerId: s.partnerId || "",
+          partnerName,
+          price: Number(srv.price ?? 0),
+          offerPrice: srv.offerPrice != null ? Number(srv.offerPrice) : null,
+          duration: `${srv.durationMinutes || 30} min`,
+          serviceMode,
+          popularity: srv.popularity || 0,
+          status: srv.isActive === false ? "Inactive" : "Active",
+        });
+      });
+    }
+    return list;
+  }, [rawSalons, partnerMap]);
+
+  const customers = useMemo(() => {
+    return rawCustomers.map((c) => {
+      const customerBookings = bookings.filter(
+        (b) =>
+          (b.customerId && b.customerId === c.id) ||
+          (c.phoneNumber &&
+            b.customerPhone &&
+            b.customerPhone.replace(/\D/g, "").slice(-10) ===
+              String(c.phoneNumber).replace(/\D/g, "").slice(-10))
+      );
+
+      const totalSpent = customerBookings
+        .filter((b) => b.status !== "Cancelled")
+        .reduce((sum, b) => sum + (Number(b.amount) || 0), 0);
+
+      const rawGender = String(c.gender || "").toLowerCase();
+      const preference =
+        rawGender === "male" || rawGender === "man"
+          ? "Male Grooming"
+          : rawGender === "female" || rawGender === "woman"
+          ? "Female Beauty"
+          : c.gender || "Not Set";
+
+      const isBlocked =
+        c.isBlocked === true ||
+        String(c.status || "").toLowerCase() === "blocked";
+
+      return {
+        id: c.id,
+        name: c.displayName || c.name || "Customer",
+        email: c.email || "Phone Auth User",
+        phone: c.phoneNumber || c.phone || "—",
+        city: c.city || "Kanpur",
+        preference,
+        registrationDate: parseFirestoreDate(c.createdAt),
+        bookingCount: customerBookings.length,
+        totalSpent,
+        status: isBlocked ? "Blocked" : "Active",
+      };
+    });
+  }, [rawCustomers, bookings]);
+
+  // Enrich partners with real salon/booking stats
+  const partners = useMemo(() => {
+    return rawPartners.map((p) => {
+      const partnerSalons = rawSalons.filter((s) => s.partnerId === p.id);
+      const partnerSalonIds = new Set(partnerSalons.map((s) => s.id));
+      const partnerBookings = bookings.filter(
+        (b) => b.partnerId === p.id || partnerSalonIds.has(b.salonId)
+      );
+
+      const ratedSalons = partnerSalons.filter((s) => Number(s.rating) > 0);
+      const avgRating =
+        ratedSalons.length > 0
+          ? (
+              ratedSalons.reduce((sum, s) => sum + Number(s.rating), 0) /
+              ratedSalons.length
+            ).toFixed(1)
+          : null;
+
+      return {
+        ...p,
+        branchCount: partnerSalons.length,
+        totalBookings: partnerBookings.length,
+        rating: avgRating,
+      };
+    });
+  }, [rawPartners, rawSalons, bookings]);
+
+  // Dynamic live notifications derived from Firestore state
+  const notifications = useMemo(() => {
+    const items = [];
+    partners
+      .filter(
+        (p) =>
+          p.verificationStatus === "Pending" ||
+          p.verificationStatus === "Under Review"
+      )
+      .slice(0, 5)
+      .forEach((p) => {
+        const id = `pending-partner-${p.id}`;
+        items.push({
+          id,
+          title: `Verification pending: ${p.businessName} (${p.name})`,
+          time: p.submittedAt
+            ? new Date(p.submittedAt).toLocaleDateString()
+            : "Pending",
+          read: readNotifIds.includes(id),
+        });
+      });
+
+    logs.slice(0, 5).forEach((l) => {
+      const id = `log-${l.id}`;
+      items.push({
+        id,
+        title: `${l.action}: ${l.target}`,
+        time: new Date(l.timestamp).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        read: readNotifIds.includes(id),
+      });
+    });
+
+    return items;
+  }, [partners, logs, readNotifIds]);
 
   // Secure Logout
   const logout = useCallback(async () => {
@@ -287,18 +766,68 @@ export function AdminProvider({ children }) {
     }
   }, [addToast]);
 
+  // Real Firestore Activity Log Writer (Append-Only)
+  const addLog = useCallback(
+    async (
+      action,
+      target,
+      targetType,
+      details,
+      result = "Success",
+      extra = {}
+    ) => {
+      const actorName = currentAdmin?.name || currentUser?.displayName || "Super Admin";
+      const logPayload = {
+        action,
+        actor: `Admin (${actorName})`,
+        actorUid: currentUser?.uid || null,
+        actorRole: currentAdmin?.actualRole || "super_admin",
+        target: String(target || "Platform"),
+        targetId: extra.targetId || null,
+        targetType: String(targetType || "System"),
+        details: String(details || ""),
+        result,
+        metadata: extra.metadata || null,
+        timestamp: serverTimestamp(),
+      };
+
+      try {
+        await addDoc(collection(db, "activity_logs"), logPayload);
+      } catch (err) {
+        console.warn("Could not write audit log to Firestore:", err.message);
+        // Fallback so UI still shows event in current session if rules lag
+        setLogs((prev) => [
+          {
+            id: `LOG-${Date.now().toString().slice(-5)}`,
+            ...logPayload,
+            timestamp: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
+      }
+    },
+    [currentAdmin, currentUser]
+  );
+
   // Update admin profile in Firestore & Firebase Auth
   const updateAdminProfile = useCallback(
     async (updatedFields) => {
       if (!currentUser) return;
       try {
-        if (updatedFields.name && updatedFields.name !== currentUser.displayName) {
-          await updateProfile(currentUser, { displayName: updatedFields.name.trim() });
+        if (
+          updatedFields.name &&
+          updatedFields.name !== currentUser.displayName
+        ) {
+          await updateProfile(currentUser, {
+            displayName: updatedFields.name.trim(),
+          });
         }
         const adminRef = doc(db, "admins", currentUser.uid);
         await updateDoc(adminRef, {
           name: updatedFields.name?.trim(),
-          department: updatedFields.department?.trim() || "Executive Platform Administration",
+          department:
+            updatedFields.department?.trim() ||
+            "Executive Platform Administration",
           updatedAt: serverTimestamp(),
         });
         setCurrentAdmin((prev) => ({
@@ -306,6 +835,14 @@ export function AdminProvider({ children }) {
           name: updatedFields.name?.trim() || prev?.name,
           department: updatedFields.department?.trim() || prev?.department,
         }));
+        await addLog(
+          "ADMIN_PROFILE_UPDATED",
+          updatedFields.name?.trim() || currentUser.email,
+          "Admin",
+          "Updated Super Administrator profile details.",
+          "Success",
+          { targetId: currentUser.uid }
+        );
         addToast("Super Admin profile updated successfully.", "success");
       } catch (err) {
         console.error("Error updating admin profile in Firestore:", err);
@@ -313,42 +850,78 @@ export function AdminProvider({ children }) {
         throw err;
       }
     },
-    [currentUser, addToast]
+    [currentUser, addLog, addToast]
   );
 
-  // Activity Log helper
-  const addLog = useCallback(
-    (action, target, targetType, details, result = "Success") => {
-      const actorName = currentAdmin?.name || "Super Admin";
-      const newLog = {
-        id: `LOG-${Date.now().toString().slice(-4)}`,
-        timestamp: new Date().toISOString(),
-        actor: `Admin (${actorName})`,
-        action,
-        target,
-        targetType,
-        details,
-        result,
-      };
-      setLogs((prev) => [newLog, ...prev]);
+  // --------------------------------------------------------------------------
+  // Real Firestore Partner Verification & Lifecycle Actions
+  // --------------------------------------------------------------------------
+
+  // Helper to sync partner suspension flag across their salons & home service profile
+  const syncPartnerSuspensionToSalons = useCallback(
+    async (partnerId, suspended) => {
+      try {
+        const batch = writeBatch(db);
+        let writeCount = 0;
+
+        // 1. Salons linked by partnerId field
+        const qSalons = query(
+          collection(db, "salons"),
+          where("partnerId", "==", partnerId)
+        );
+        const snap = await getDocs(qSalons);
+        snap.forEach((docSnap) => {
+          batch.update(docSnap.ref, {
+            isPartnerSuspended: suspended,
+            accountStatus: suspended ? "Suspended" : "Active",
+            updatedAt: serverTimestamp(),
+          });
+          writeCount++;
+        });
+
+        // 2. Also check direct salon doc keyed by partnerId if not already included
+        const directSalonRef = doc(db, "salons", partnerId);
+        const directSnap = await getDoc(directSalonRef);
+        if (directSnap.exists()) {
+          batch.update(directSalonRef, {
+            isPartnerSuspended: suspended,
+            accountStatus: suspended ? "Suspended" : "Active",
+            updatedAt: serverTimestamp(),
+          });
+          writeCount++;
+        }
+
+        // 3. Home service profile
+        const homeRef = doc(db, "home_service_profiles", partnerId);
+        const homeSnap = await getDoc(homeRef);
+        if (homeSnap.exists()) {
+          batch.update(homeRef, {
+            isPartnerSuspended: suspended,
+            accountStatus: suspended ? "Suspended" : "Active",
+            updatedAt: serverTimestamp(),
+          });
+          writeCount++;
+        }
+
+        if (writeCount > 0) {
+          await batch.commit();
+        }
+      } catch (err) {
+        console.warn("Notice syncing suspension to partner salons:", err.message);
+      }
     },
-    [currentAdmin]
+    []
   );
-
-  // --------------------------------------------------------------------------
-  // Real Firestore Partner Verification Actions
-  // --------------------------------------------------------------------------
 
   // 1. APPROVE Partner Application
   const approvePartner = useCallback(
     async (partnerId) => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
-
-        // Mark all attached documents as approved
         const currentDocs = targetPartner?.documents || [];
         const updatedDocs = currentDocs.map((d) => ({
           id: d.id,
@@ -359,12 +932,14 @@ export function AdminProvider({ children }) {
           fileSize: d.fileSize || null,
           uploadDate: d.uploadDate ? new Date(d.uploadDate) : new Date(),
           status: "approved",
-          reviewNotes: d.reviewNotes || "Verified and approved by Super Administrator.",
+          reviewNotes:
+            d.reviewNotes || "Verified and approved by Super Administrator.",
         }));
 
         await updateDoc(partnerRef, {
           verificationStatus: "approved",
           accountStatus: "Active",
+          suspensionReason: null,
           reviewedAt: serverTimestamp(),
           reviewedBy: currentUser?.uid || "super_admin",
           reviewerEmail: currentUser?.email || "admin@thesalontimes.com",
@@ -373,21 +948,27 @@ export function AdminProvider({ children }) {
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await syncPartnerSuspensionToSalons(partnerId, false);
+
+        await addLog(
           "PARTNER_APPROVED",
           partnerName,
           "Partner",
           `Partner ${partnerName} verified and approved by Super Admin.`,
-          "Success"
+          "Success",
+          { targetId: partnerId }
         );
-        addToast(`Partner ${partnerName} approved successfully. Verified status is now live.`, "success");
+        addToast(
+          `Partner ${partnerName} approved successfully. Verified status is now live.`,
+          "success"
+        );
       } catch (err) {
         console.error("Error approving partner in Firestore:", err);
         addToast(`Approval failed: ${err.message}`, "error");
         throw err;
       }
     },
-    [partners, currentUser, addLog, addToast]
+    [rawPartners, currentUser, syncPartnerSuspensionToSalons, addLog, addToast]
   );
 
   // 2. REJECT Partner Application (Requires Reason)
@@ -398,8 +979,9 @@ export function AdminProvider({ children }) {
         return;
       }
 
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
@@ -407,6 +989,7 @@ export function AdminProvider({ children }) {
         await updateDoc(partnerRef, {
           verificationStatus: "rejected",
           accountStatus: "Suspended",
+          suspensionReason: reason.trim(),
           rejectionReason: reason.trim(),
           reviewedAt: serverTimestamp(),
           reviewedBy: currentUser?.uid || "super_admin",
@@ -414,28 +997,35 @@ export function AdminProvider({ children }) {
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await syncPartnerSuspensionToSalons(partnerId, true);
+
+        await addLog(
           "PARTNER_REJECTED",
           partnerName,
           "Partner",
           `Application rejected: ${reason.trim()}`,
-          "Warning"
+          "Warning",
+          { targetId: partnerId }
         );
-        addToast(`Partner ${partnerName} rejected. Rejection reason saved to database.`, "warning");
+        addToast(
+          `Partner ${partnerName} rejected. Rejection reason saved to database.`,
+          "warning"
+        );
       } catch (err) {
         console.error("Error rejecting partner in Firestore:", err);
         addToast(`Rejection failed: ${err.message}`, "error");
         throw err;
       }
     },
-    [partners, currentUser, addLog, addToast]
+    [rawPartners, currentUser, syncPartnerSuspensionToSalons, addLog, addToast]
   );
 
   // 3. Mark Partner Application Under Review
   const setPendingReview = useCallback(
     async (partnerId) => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
@@ -449,12 +1039,13 @@ export function AdminProvider({ children }) {
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await addLog(
           "PARTNER_UNDER_REVIEW",
           partnerName,
           "Partner",
-          `Application status set to Under Review.`,
-          "Success"
+          "Application status set to Under Review.",
+          "Success",
+          { targetId: partnerId }
         );
         addToast(`Application for ${partnerName} marked as Under Review.`, "info");
       } catch (err) {
@@ -463,71 +1054,103 @@ export function AdminProvider({ children }) {
         throw err;
       }
     },
-    [partners, currentUser, addLog, addToast]
+    [rawPartners, currentUser, addLog, addToast]
   );
 
-  // 4. Suspend Partner Account
+  // 4. Suspend Partner Account (Immediate real-time lock in Firestore & Partner App)
   const suspendPartner = useCallback(
     async (partnerId, reason = "Administrative review") => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
+      const cleanReason =
+        reason && String(reason).trim()
+          ? String(reason).trim()
+          : "Suspended by Platform Administrator";
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
         await updateDoc(partnerRef, {
           accountStatus: "Suspended",
+          suspensionReason: cleanReason,
+          suspendedAt: serverTimestamp(),
+          suspendedBy: currentUser?.uid || "super_admin",
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await syncPartnerSuspensionToSalons(partnerId, true);
+
+        await addLog(
           "PARTNER_SUSPENDED",
           partnerName,
           "Partner",
-          `Account suspended: ${reason}`,
-          "Warning"
+          `Account suspended: ${cleanReason}`,
+          "Warning",
+          { targetId: partnerId, metadata: { reason: cleanReason } }
         );
-        addToast(`Account for ${partnerName} suspended.`, "warning");
+        addToast(
+          `Account for ${partnerName} suspended immediately across app & customer discovery.`,
+          "warning"
+        );
       } catch (err) {
         console.error("Error suspending partner:", err);
-        addToast(`Action failed: ${err.message}`, "error");
+        addToast(`Suspension failed: ${err.message}`, "error");
+        throw err;
       }
     },
-    [partners, addLog, addToast]
+    [rawPartners, currentUser, syncPartnerSuspensionToSalons, addLog, addToast]
   );
 
   // 5. Reactivate Partner Account
   const reactivatePartner = useCallback(
     async (partnerId) => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
+
+      const restoredAccountStatus =
+        targetPartner?.verificationStatus === "Approved"
+          ? "Active"
+          : targetPartner?.verificationStatus === "Rejected"
+          ? "Active"
+          : "Under Review";
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
         await updateDoc(partnerRef, {
-          accountStatus: "Active",
+          accountStatus: restoredAccountStatus,
+          suspensionReason: null,
+          suspendedAt: null,
+          suspendedBy: null,
+          reactivatedAt: serverTimestamp(),
+          reactivatedBy: currentUser?.uid || "super_admin",
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await syncPartnerSuspensionToSalons(partnerId, false);
+
+        await addLog(
           "PARTNER_REACTIVATED",
           partnerName,
           "Partner",
-          `Account reactivated to Active state.`,
-          "Success"
+          `Account reactivated to ${restoredAccountStatus} state.`,
+          "Success",
+          { targetId: partnerId }
         );
-        addToast(`Account for ${partnerName} reactivated.`, "success");
+        addToast(`Account for ${partnerName} reactivated successfully.`, "success");
       } catch (err) {
         console.error("Error reactivating partner:", err);
-        addToast(`Action failed: ${err.message}`, "error");
+        addToast(`Reactivation failed: ${err.message}`, "error");
+        throw err;
       }
     },
-    [partners, addLog, addToast]
+    [rawPartners, currentUser, syncPartnerSuspensionToSalons, addLog, addToast]
   );
 
   // 6. Update single document status (Approve / Reject / Resubmit Request)
   const updateDocumentStatus = useCallback(
     async (partnerId, docId, status, reviewNotes) => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
       if (!targetPartner) return;
 
       try {
@@ -565,12 +1188,13 @@ export function AdminProvider({ children }) {
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
-          `DOC_${status.toUpperCase()}`,
-          `${partnerId} (${docId})`,
+        await addLog(
+          `DOC_${status.toUpperCase().replace(/\s+/g, "_")}`,
+          `${targetPartner.businessName || partnerId} (${docId})`,
           "Document",
           `Document status updated to ${status}. Notes: ${reviewNotes || "None"}`,
-          status === "Rejected" ? "Warning" : "Success"
+          status === "Rejected" ? "Warning" : "Success",
+          { targetId: partnerId }
         );
         addToast(
           `Document marked as ${status}.`,
@@ -581,7 +1205,7 @@ export function AdminProvider({ children }) {
         addToast(`Failed: ${err.message}`, "error");
       }
     },
-    [partners, addLog, addToast]
+    [rawPartners, addLog, addToast]
   );
 
   const requestResubmission = useCallback(
@@ -591,9 +1215,9 @@ export function AdminProvider({ children }) {
     [updateDocumentStatus]
   );
 
-  // 7. Feature Permissions actions
+  // 7. Feature Permissions actions (Real-time sync to Firestore `partners/{partnerId}.enabledFeatures`)
   const togglePartnerPermission = useCallback((partnerId, featureKey) => {
-    setPartners((prev) =>
+    setRawPartners((prev) =>
       prev.map((p) => {
         if (p.id === partnerId) {
           const currentVal = !!p.enabledFeatures?.[featureKey];
@@ -612,30 +1236,74 @@ export function AdminProvider({ children }) {
 
   const savePartnerPermissions = useCallback(
     async (partnerId, updatedFeatures) => {
-      const targetPartner = partners.find((p) => p.id === partnerId);
-      const partnerName = targetPartner?.businessName || targetPartner?.name || partnerId;
+      const targetPartner = rawPartners.find((p) => p.id === partnerId);
+      const partnerName =
+        targetPartner?.businessName || targetPartner?.name || partnerId;
+
+      const normalized = normalizeEnabledFeatures(updatedFeatures);
+      const prevFeatures = normalizeEnabledFeatures(
+        targetPartner?.enabledFeatures
+      );
+
+      const newlyEnabled = [];
+      const newlyDisabled = [];
+      for (const mod of FEATURE_MODULES) {
+        if (normalized[mod.key] && !prevFeatures[mod.key]) {
+          newlyEnabled.push(mod.name);
+        } else if (!normalized[mod.key] && prevFeatures[mod.key]) {
+          newlyDisabled.push(mod.name);
+        }
+      }
+
+      const activeTotal = Object.values(normalized).filter(Boolean).length;
+      const diffParts = [];
+      if (newlyEnabled.length > 0) {
+        diffParts.push(`Enabled: ${newlyEnabled.join(", ")}`);
+      }
+      if (newlyDisabled.length > 0) {
+        diffParts.push(`Disabled: ${newlyDisabled.join(", ")}`);
+      }
+      const diffSummary =
+        diffParts.length > 0
+          ? diffParts.join(" | ")
+          : `${activeTotal}/${FEATURE_MODULES.length} modules active`;
 
       try {
         const partnerRef = doc(db, "partners", partnerId);
         await updateDoc(partnerRef, {
-          enabledFeatures: updatedFeatures,
+          enabledFeatures: normalized,
+          permissionsUpdatedAt: serverTimestamp(),
+          permissionsUpdatedBy: currentUser?.uid || "super_admin",
           updatedAt: serverTimestamp(),
         });
 
-        addLog(
+        await addLog(
           "PERMISSIONS_UPDATED",
           partnerName,
           "Feature Permissions",
-          `Permissions updated for ${partnerName}. Changes saved to database.`,
-          "Success"
+          `Updated permissions (${activeTotal}/${FEATURE_MODULES.length} active). ${diffSummary}`,
+          newlyDisabled.length > 0 ? "Warning" : "Success",
+          {
+            targetId: partnerId,
+            metadata: {
+              enabledFeatures: normalized,
+              newlyEnabled,
+              newlyDisabled,
+            },
+          }
         );
-        addToast(`Feature permissions updated for ${partnerName}.`, "success");
+        addToast(
+          `Permissions saved for ${partnerName} (${activeTotal}/${FEATURE_MODULES.length} active).`,
+          "success"
+        );
+        return normalized;
       } catch (err) {
         console.error("Error updating permissions:", err);
         addToast(`Failed to save permissions: ${err.message}`, "error");
+        throw err;
       }
     },
-    [partners, addLog, addToast]
+    [rawPartners, currentUser, addLog, addToast]
   );
 
   // 8. Create Sample Partner Application in Firestore (For Testing when database is empty)
@@ -653,7 +1321,8 @@ export function AdminProvider({ children }) {
         legalName: "Rathore Grooming & Wellness LLP",
         businessType: "Limited Liability Partnership (LLP)",
         regNumber: "GSTIN-09AAACH7409R1ZZ",
-        businessAddress: "Shop 14, Ground Floor, Z Square Mall, MG Road, Kanpur, UP 208001",
+        businessAddress:
+          "Shop 14, Ground Floor, Z Square Mall, MG Road, Kanpur, UP 208001",
         verificationStatus: "submitted",
         submittedAt: serverTimestamp(),
         createdAt: serverTimestamp(),
@@ -664,7 +1333,8 @@ export function AdminProvider({ children }) {
             documentType: "Business Registration / Trade License",
             fileName: "trade_license_kanpur_corp.pdf",
             documentNumber: "LIC-KN-2026-9041",
-            fileUrl: "https://images.unsplash.com/photo-1585776245991-cf89dd7fc73a?w=1200&auto=format&fit=crop&q=80",
+            fileUrl:
+              "https://images.unsplash.com/photo-1585776245991-cf89dd7fc73a?w=1200&auto=format&fit=crop&q=80",
             fileSize: 1450000,
             uploadDate: new Date(),
             status: "submitted",
@@ -674,7 +1344,8 @@ export function AdminProvider({ children }) {
             documentType: "GST Registration Certificate",
             fileName: "gst_certificate_form_reg06.pdf",
             documentNumber: "09AAACH7409R1ZZ",
-            fileUrl: "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=1200&auto=format&fit=crop&q=80",
+            fileUrl:
+              "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=1200&auto=format&fit=crop&q=80",
             fileSize: 820000,
             uploadDate: new Date(),
             status: "submitted",
@@ -684,7 +1355,8 @@ export function AdminProvider({ children }) {
             documentType: "Government Identity Proof (Aadhaar/PAN)",
             fileName: "vikram_aadhaar_card.pdf",
             documentNumber: "XXXX-XXXX-8921",
-            fileUrl: "https://images.unsplash.com/photo-1606857521015-7f9fcf423740?w=1200&auto=format&fit=crop&q=80",
+            fileUrl:
+              "https://images.unsplash.com/photo-1606857521015-7f9fcf423740?w=1200&auto=format&fit=crop&q=80",
             fileSize: 630000,
             uploadDate: new Date(),
             status: "submitted",
@@ -692,118 +1364,224 @@ export function AdminProvider({ children }) {
         ],
       };
       await setDoc(partnerRef, sampleData);
-      addToast("Created sample partner application in Cloud Firestore.", "success");
+      await addLog(
+        "SAMPLE_PARTNER_CREATED",
+        "Luxe Heritage Unisex Salon",
+        "Partner",
+        "Created test partner application in Cloud Firestore.",
+        "Success",
+        { targetId: sampleId }
+      );
+      addToast(
+        "Created sample partner application in Cloud Firestore.",
+        "success"
+      );
     } catch (err) {
       console.error("Error creating sample partner:", err);
       addToast("Failed to create sample application: " + err.message, "error");
     }
-  }, [addToast]);
+  }, [addLog, addToast]);
 
-  // Salon actions
+  // Salon actions (Real Firestore update)
   const toggleSalonStatus = useCallback(
-    (salonId) => {
-      setSalons((prev) =>
-        prev.map((s) => {
-          if (s.id === salonId) {
-            const newStatus = s.status === "Active" ? "Inactive" : "Active";
-            return { ...s, status: newStatus };
-          }
-          return s;
-        })
-      );
-      const salon = salons.find((s) => s.id === salonId);
-      const newStatus = salon && salon.status === "Active" ? "Inactive" : "Active";
-      addToast(`Salon ${salon?.name || salonId} is now ${newStatus}.`, "info");
+    async (salonId) => {
+      const target = salons.find((s) => s.id === salonId);
+      if (!target) return;
+      const nextBool = target.status !== "Active";
+      const newStatusLabel = nextBool ? "Active" : "Inactive";
+
+      try {
+        await updateDoc(doc(db, "salons", salonId), {
+          isActive: nextBool,
+          salonStatus: nextBool,
+          updatedAt: serverTimestamp(),
+        });
+        await addLog(
+          "SALON_STATUS_CHANGED",
+          target.name || salonId,
+          "Salon",
+          `Salon "${target.name}" status changed to ${newStatusLabel}.`,
+          nextBool ? "Success" : "Warning",
+          { targetId: salonId }
+        );
+        addToast(
+          `Salon ${target.name || salonId} is now ${newStatusLabel}.`,
+          "info"
+        );
+      } catch (err) {
+        console.error("Error toggling salon status:", err);
+        addToast(`Failed to update salon: ${err.message}`, "error");
+      }
     },
-    [salons, addToast]
+    [salons, addLog, addToast]
   );
 
-  // Service actions
+  // Service actions (Real Firestore update inside salon document & subcollection)
   const toggleServiceStatus = useCallback(
-    (serviceId) => {
-      setServices((prev) =>
-        prev.map((s) => {
-          if (s.id === serviceId) {
-            const newStatus = s.status === "Active" ? "Inactive" : "Active";
-            return { ...s, status: newStatus };
+    async (serviceId, salonIdHint = null) => {
+      const target = services.find(
+        (s) => s.id === serviceId && (!salonIdHint || s.salonId === salonIdHint)
+      );
+      if (!target) return;
+
+      const salonDoc = rawSalons.find((s) => s.id === target.salonId);
+      if (!salonDoc) return;
+
+      const nextActive = target.status !== "Active";
+      const newStatusLabel = nextActive ? "Active" : "Inactive";
+
+      try {
+        const updatedArray = (salonDoc.services || []).map((srv) => {
+          if (srv && (srv.id === serviceId || srv.serviceId === serviceId)) {
+            return { ...srv, isActive: nextActive };
           }
-          return s;
-        })
-      );
-      const srv = services.find((s) => s.id === serviceId);
-      const newStatus = srv && srv.status === "Active" ? "Inactive" : "Active";
-      addToast(
-        `Service "${srv?.name || serviceId}" status updated to ${newStatus}.`,
-        "info"
-      );
+          return srv;
+        });
+
+        await updateDoc(doc(db, "salons", target.salonId), {
+          services: updatedArray,
+          updatedAt: serverTimestamp(),
+        });
+
+        try {
+          await setDoc(
+            doc(db, "salons", target.salonId, "services", serviceId),
+            { isActive: nextActive, updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        } catch {
+          // Subcollection doc may not exist for legacy services
+        }
+
+        await addLog(
+          "SERVICE_STATUS_CHANGED",
+          target.name,
+          "Service",
+          `Service "${target.name}" (${target.salonName}) set to ${newStatusLabel}.`,
+          "Success",
+          { targetId: target.salonId }
+        );
+        addToast(
+          `Service "${target.name}" status updated to ${newStatusLabel}.`,
+          "info"
+        );
+      } catch (err) {
+        console.error("Error toggling service status:", err);
+        addToast(`Failed to update service: ${err.message}`, "error");
+      }
     },
-    [services, addToast]
+    [services, rawSalons, addLog, addToast]
   );
 
-  // Booking actions
+  // Booking actions (Real Firestore update)
   const updateBookingStatus = useCallback(
-    (bookingId, newStatus) => {
-      setBookings((prev) =>
-        prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
-      );
-      addToast(`Booking ${bookingId} marked as ${newStatus}.`, "success");
-      addLog(
-        "BOOKING_STATUS_CHANGED",
-        bookingId,
-        "Booking",
-        `Status set to ${newStatus}`,
-        "Success"
-      );
+    async (bookingId, newStatus) => {
+      try {
+        const firestoreStatus =
+          newStatus === "Cancelled"
+            ? "cancelled"
+            : String(newStatus).toLowerCase();
+
+        await updateDoc(doc(db, "bookings", bookingId), {
+          status: firestoreStatus,
+          updatedAt: serverTimestamp(),
+        });
+
+        await addLog(
+          "BOOKING_STATUS_CHANGED",
+          bookingId,
+          "Booking",
+          `Status set to ${newStatus}`,
+          newStatus === "Cancelled" ? "Warning" : "Success",
+          { targetId: bookingId }
+        );
+        addToast(`Booking ${bookingId} marked as ${newStatus}.`, "success");
+      } catch (err) {
+        console.error("Error updating booking status:", err);
+        addToast(`Failed to update booking: ${err.message}`, "error");
+      }
     },
     [addToast, addLog]
   );
 
-  // Customer actions
+  // Customer actions (Real Firestore update)
   const toggleCustomerStatus = useCallback(
-    (customerId) => {
-      setCustomers((prev) =>
-        prev.map((c) => {
-          if (c.id === customerId) {
-            const newStatus = c.status === "Active" ? "Blocked" : "Active";
-            return { ...c, status: newStatus };
-          }
-          return c;
-        })
-      );
+    async (customerId) => {
       const cust = customers.find((c) => c.id === customerId);
-      const newStatus = cust && cust.status === "Active" ? "Blocked" : "Active";
-      addToast(`Customer ${cust?.name} account is now ${newStatus}.`, "info");
+      if (!cust) return;
+      const nextBlocked = cust.status === "Active";
+      const newStatus = nextBlocked ? "Blocked" : "Active";
+
+      try {
+        await updateDoc(doc(db, "customers", customerId), {
+          status: newStatus,
+          isBlocked: nextBlocked,
+          updatedAt: serverTimestamp(),
+        });
+        await addLog(
+          nextBlocked ? "CUSTOMER_BLOCKED" : "CUSTOMER_UNBLOCKED",
+          cust.name || customerId,
+          "Customer",
+          `Customer account status updated to ${newStatus}.`,
+          nextBlocked ? "Warning" : "Success",
+          { targetId: customerId }
+        );
+        addToast(`Customer ${cust.name} account is now ${newStatus}.`, "info");
+      } catch (err) {
+        console.error("Error updating customer status:", err);
+        addToast(`Failed to update customer: ${err.message}`, "error");
+      }
     },
-    [customers, addToast]
+    [customers, addLog, addToast]
   );
 
   // Notifications
   const markAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setReadNotifIds(notifications.map((n) => n.id));
     addToast("All notifications marked as read.", "info");
-  }, [addToast]);
+  }, [notifications, addToast]);
 
-  // Settings
+  // Settings (Persisted in Firestore `system/platform_settings`)
   const updateSettings = useCallback(
-    (newSettings) => {
-      setPlatformSettings((prev) => ({ ...prev, ...newSettings }));
-      addToast("Platform settings saved successfully.", "success");
-      addLog(
-        "SETTINGS_UPDATED",
-        "Platform Settings",
-        "Configuration",
-        "Updated platform settings",
-        "Success"
-      );
+    async (newSettings) => {
+      try {
+        await setDoc(
+          doc(db, "system", "platform_settings"),
+          {
+            ...newSettings,
+            updatedAt: serverTimestamp(),
+            updatedBy: currentUser?.uid || "super_admin",
+          },
+          { merge: true }
+        );
+        setPlatformSettings((prev) => ({ ...prev, ...newSettings }));
+        await addLog(
+          "SETTINGS_UPDATED",
+          "Platform Settings",
+          "Configuration",
+          "Updated platform configuration in Cloud Firestore.",
+          "Success"
+        );
+        addToast("Platform settings saved successfully.", "success");
+      } catch (err) {
+        console.error("Error saving settings:", err);
+        addToast(`Failed to save settings: ${err.message}`, "error");
+      }
     },
-    [addToast, addLog]
+    [currentUser, addToast, addLog]
   );
 
   const isSuperAdmin = Boolean(
     currentUser &&
       currentAdmin &&
-      (currentAdmin.role === "Super Administrator" || currentAdmin.actualRole === "super_admin")
+      (currentAdmin.role === "Super Administrator" ||
+        currentAdmin.actualRole === "super_admin")
   );
+
+  const effectivePartnersLoading =
+    Boolean(currentUser && currentAdmin) && partnersLoading;
+  const effectiveLogsLoading =
+    Boolean(currentUser && currentAdmin) && logsLoading;
 
   const value = {
     // Auth & Role
@@ -819,7 +1597,7 @@ export function AdminProvider({ children }) {
 
     // Real Firestore Partners
     partners,
-    partnersLoading,
+    partnersLoading: effectivePartnersLoading,
     partnersError,
     approvePartner,
     rejectPartner,
@@ -832,13 +1610,15 @@ export function AdminProvider({ children }) {
     savePartnerPermissions,
     createSamplePartnerApplication,
 
-    // Other Platform State & Handlers
+    // Real-time Platform Collections & Handlers
     salons,
     branches,
     bookings,
     services,
     customers,
     logs,
+    logsLoading: effectiveLogsLoading,
+    addLog,
     toasts,
     notifications,
     platformSettings,
@@ -852,7 +1632,9 @@ export function AdminProvider({ children }) {
     updateSettings,
   };
 
-  return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
+  return (
+    <AdminContext.Provider value={value}>{children}</AdminContext.Provider>
+  );
 }
 
 const DEFAULT_ADMIN_CONTEXT = {
@@ -891,6 +1673,8 @@ const DEFAULT_ADMIN_CONTEXT = {
   services: [],
   customers: [],
   logs: [],
+  logsLoading: false,
+  addLog: async () => {},
   toasts: [],
   notifications: [],
   platformSettings: {
@@ -900,12 +1684,12 @@ const DEFAULT_ADMIN_CONTEXT = {
   },
   addToast: () => {},
   removeToast: () => {},
-  toggleSalonStatus: () => {},
-  toggleServiceStatus: () => {},
-  updateBookingStatus: () => {},
-  toggleCustomerStatus: () => {},
+  toggleSalonStatus: async () => {},
+  toggleServiceStatus: async () => {},
+  updateBookingStatus: async () => {},
+  toggleCustomerStatus: async () => {},
   markAllNotificationsRead: () => {},
-  updateSettings: () => {},
+  updateSettings: async () => {},
 };
 
 export function useAdmin() {

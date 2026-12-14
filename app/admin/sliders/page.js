@@ -21,7 +21,6 @@ import {
   Clock,
   Layers,
   Store,
-  Copy,
 } from "lucide-react";
 import {
   collection,
@@ -47,7 +46,6 @@ import PageHeader from "../../../components/layout/PageHeader";
 import StatCard from "../../../components/ui/StatCard";
 import ConfirmationModal from "../../../components/ui/ConfirmationModal";
 import { useAdmin } from "../../../context/AdminContext";
-import { INITIAL_SALONS } from "../../../data/salons-data";
 
 // Initial promotional presets (Curated high-res salon imagery)
 const INITIAL_SLIDER_PRESETS = [
@@ -131,8 +129,6 @@ export default function SlidersManagementPage() {
     return INITIAL_SLIDER_PRESETS;
   });
   const [loadingSliders, setLoadingSliders] = useState(false);
-  const [firestoreNotice, setFirestoreNotice] = useState(false);
-  const [copiedRules, setCopiedRules] = useState(false);
   const [registeredSalons, setRegisteredSalons] = useState([]);
 
   // Filters
@@ -201,13 +197,10 @@ export default function SlidersManagementPage() {
             // ignore
           }
         }
-        setFirestoreNotice(false);
         setLoadingSliders(false);
       },
       (error) => {
         console.warn("Notice subscribing to Cloud Firestore homeSliders:", error.message);
-        // Do NOT wipe out sliders! Keep showing presets/cached data
-        setFirestoreNotice(true);
         setLoadingSliders(false);
       }
     );
@@ -220,49 +213,33 @@ export default function SlidersManagementPage() {
     async function loadSalons() {
       try {
         const snap = await getDocs(collection(db, "salons"));
-        const list = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            name: data.name || data.salonName || "Salon Location",
-            address: data.address || `${data.city || "Kanpur"}`,
-            city: data.city || "Kanpur",
-            latitude: Number(data.latitude) || 26.4719,
-            longitude: Number(data.longitude) || 80.3524,
-            partnerId: data.partnerId || "",
-            isActive: data.isActive !== false && data.salonStatus !== false,
-          };
-        });
+        const list = snap.docs
+          .filter((d) => {
+            const data = d.data();
+            return (
+              d.id !== "featured_services_data" &&
+              data.isSystemDoc !== true &&
+              data.isSalon !== false
+            );
+          })
+          .map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              name: data.name || data.salonName || "Salon Location",
+              address: data.address || `${data.city || "Kanpur"}`,
+              city: data.city || "Kanpur",
+              latitude: Number(data.latitude) || 26.4719,
+              longitude: Number(data.longitude) || 80.3524,
+              partnerId: data.partnerId || "",
+              isActive: data.isActive !== false && data.salonStatus !== false,
+            };
+          });
 
-        // Merge with initial registered salons so Super Admin always has target options
-        if (list.length === 0) {
-          const defaults = INITIAL_SALONS.map((s, idx) => ({
-            id: s.id || `salon_demo_${idx}`,
-            name: s.name,
-            address: `${s.city || "Kanpur"}, Uttar Pradesh`,
-            city: s.city || "Kanpur",
-            latitude: idx === 0 ? 26.4719 : idx === 1 ? 26.4815 : 26.8587,
-            longitude: idx === 0 ? 80.3524 : idx === 1 ? 80.3168 : 80.9984,
-            partnerId: s.partnerId || `partner_${idx}`,
-            isActive: s.status === "Active",
-          }));
-          setRegisteredSalons(defaults);
-        } else {
-          setRegisteredSalons(list);
-        }
+        setRegisteredSalons(list);
       } catch (err) {
-        console.warn("Failed fetching salons from Firestore, using platform directory:", err);
-        const defaults = INITIAL_SALONS.map((s, idx) => ({
-          id: s.id || `salon_demo_${idx}`,
-          name: s.name,
-          address: `${s.city || "Kanpur"}, Uttar Pradesh`,
-          city: s.city || "Kanpur",
-          latitude: idx === 0 ? 26.4719 : idx === 1 ? 26.4815 : 26.8587,
-          longitude: idx === 0 ? 80.3524 : idx === 1 ? 80.3168 : 80.9984,
-          partnerId: s.partnerId || `partner_${idx}`,
-          isActive: s.status === "Active",
-        }));
-        setRegisteredSalons(defaults);
+        console.warn("Failed fetching salons from Firestore:", err);
+        setRegisteredSalons([]);
       }
     }
     loadSalons();
@@ -575,15 +552,13 @@ export default function SlidersManagementPage() {
         } else {
           await updateDoc(doc(db, "homeSliders", sliderId), payload);
         }
-        setFirestoreNotice(false);
         addToast(
           editingSlider ? "Slider details updated successfully!" : "New promotional slider published successfully!",
           "success"
         );
       } catch (firestoreErr) {
-        console.warn("Firestore sync notice:", firestoreErr.message);
-        setFirestoreNotice(true);
-        addToast("Slider saved locally! (Deploy Firestore rules to sync live to cloud)", "info");
+        console.warn("Firestore sync error:", firestoreErr.message);
+        addToast(`Failed to sync slider to Firestore: ${firestoreErr.message}`, "error");
       }
 
       setIsModalOpen(false);
@@ -623,10 +598,9 @@ export default function SlidersManagementPage() {
         isActive: nextState,
         updatedAt: serverTimestamp(),
       });
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore toggle notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore toggle error:", err.message);
+      addToast(`Failed to update slider in Firestore: ${err.message}`, "error");
     }
   };
 
@@ -668,10 +642,9 @@ export default function SlidersManagementPage() {
         displayOrder: orderB,
         updatedAt: serverTimestamp(),
       });
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore reorder notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore reorder error:", err.message);
+      addToast(`Failed to reorder sliders in Firestore: ${err.message}`, "error");
     }
   };
 
@@ -703,10 +676,9 @@ export default function SlidersManagementPage() {
             // ignore
           }
       }
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore delete notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore delete error:", err.message);
+      addToast(`Failed to delete slider from Firestore: ${err.message}`, "error");
     }
   };
 
@@ -755,10 +727,9 @@ export default function SlidersManagementPage() {
           updatedAt: serverTimestamp(),
         });
       }
-      setFirestoreNotice(false);
     } catch (err) {
-      console.warn("Firestore seeding notice:", err.message);
-      setFirestoreNotice(true);
+      console.warn("Firestore seeding error:", err.message);
+      addToast(`Failed seeding sliders to Firestore: ${err.message}`, "error");
     }
   };
 
@@ -797,26 +768,6 @@ export default function SlidersManagementPage() {
     }
   };
 
-  // Copy Firestore Security Rules to Clipboard
-  const handleCopyRules = () => {
-    const rulesSnippet = `// Firestore Security Rules for Featured Services & Sliders
-match /featuredServices/{serviceId} {
-  allow read, write: if true;
-}
-match /homeSliders/{sliderId} {
-  allow read, write: if true;
-  match /clicks/{clickId} {
-    allow read, write: if true;
-  }
-}`;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(rulesSnippet);
-    }
-    setCopiedRules(true);
-    addToast("Rules copied! Paste into Firebase Console -> Rules -> Publish.", "success");
-    setTimeout(() => setCopiedRules(false), 3500);
-  };
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -851,30 +802,6 @@ match /homeSliders/{sliderId} {
           </div>
         }
       />
-
-      {/* Cloud Firestore Sync Notice Banner */}
-      {firestoreNotice && (
-        <div className="bg-[#FEF6E9] border border-[#F3C97E] rounded-2xl p-4 text-xs text-[#7A4B00] shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 animate-fadeIn">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-[#B96F45] shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-[#292824]">Cloud Firestore Rules Notice</p>
-              <p className="text-[#65635E] mt-0.5">
-                Sliders are active and saved in Super Admin. To enable live sync with the Customer Flutter App, publish the rules in Firebase Console.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleCopyRules}
-              className="px-3.5 py-2 bg-[#B96F45] hover:bg-[#9F5935] text-white font-medium rounded-xl transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{copiedRules ? "Rules Copied!" : "Copy Firestore Rules"}</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

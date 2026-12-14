@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { ClipboardList, Download, Info } from "lucide-react";
+import { ClipboardList, Download, Info, RefreshCw } from "lucide-react";
 import PageHeader from "../../../components/layout/PageHeader";
 import SearchInput from "../../../components/ui/SearchInput";
 import FilterDropdown from "../../../components/ui/FilterDropdown";
@@ -11,27 +11,39 @@ import { useAdmin } from "../../../context/AdminContext";
 import { formatDateTime } from "../../../lib/utils";
 
 export default function ActivityLogsPage() {
-  const { logs, addToast } = useAdmin();
+  const { logs, logsLoading, addToast } = useAdmin();
 
   const [search, setSearch] = useState("");
   const [resultFilter, setResultFilter] = useState("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 8;
+  const pageSize = 10;
+
+  const targetTypes = useMemo(() => {
+    const types = Array.from(
+      new Set(logs.map((l) => l.targetType).filter(Boolean))
+    );
+    return types;
+  }, [logs]);
 
   const filteredLogs = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return logs.filter((l) => {
       const matchSearch =
-        !search.trim() ||
-        l.action.toLowerCase().includes(search.toLowerCase()) ||
-        l.target.toLowerCase().includes(search.toLowerCase()) ||
-        l.actor.toLowerCase().includes(search.toLowerCase()) ||
-        l.details.toLowerCase().includes(search.toLowerCase());
+        !q ||
+        (l.action || "").toLowerCase().includes(q) ||
+        (l.target || "").toLowerCase().includes(q) ||
+        (l.actor || "").toLowerCase().includes(q) ||
+        (l.details || "").toLowerCase().includes(q) ||
+        (l.targetId || "").toLowerCase().includes(q);
 
       const matchResult = resultFilter === "ALL" || l.result === resultFilter;
+      const matchCategory =
+        categoryFilter === "ALL" || l.targetType === categoryFilter;
 
-      return matchSearch && matchResult;
+      return matchSearch && matchResult && matchCategory;
     });
-  }, [logs, search, resultFilter]);
+  }, [logs, search, resultFilter, categoryFilter]);
 
   const totalPages = Math.ceil(filteredLogs.length / pageSize) || 1;
   const paginatedLogs = filteredLogs.slice(
@@ -39,19 +51,71 @@ export default function ActivityLogsPage() {
     currentPage * pageSize
   );
 
+  const handleExportCsv = () => {
+    if (filteredLogs.length === 0) {
+      addToast("No audit logs available to export.", "warning");
+      return;
+    }
+
+    const headers = [
+      "Log ID",
+      "Timestamp",
+      "Actor",
+      "Action",
+      "Target Entity",
+      "Target Type",
+      "Details",
+      "Result",
+    ];
+    const escape = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const rows = filteredLogs.map((l) =>
+      [
+        l.id,
+        l.timestamp,
+        l.actor,
+        l.action,
+        l.target,
+        l.targetType,
+        l.details,
+        l.result,
+      ]
+        .map(escape)
+        .join(",")
+    );
+
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `thesalontimes-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    addToast(
+      `Exported ${filteredLogs.length} real audit log entries to CSV.`,
+      "success"
+    );
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Administrative Activity Logs"
-        subtitle="Chronological immutable audit trail of verification decisions, access revocations, and system events."
+        subtitle="Real-time immutable Cloud Firestore audit trail of verification decisions, feature permission changes, suspensions, and platform events."
+        badge={
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#F6ECE5] text-[#B96F45] border border-[#EBD4C6]">
+            {logs.length} Recorded Events
+          </span>
+        }
         actions={
           <button
             type="button"
-            onClick={() => addToast("Exporting compliance audit log (JSON/CSV)...", "info")}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#292824] bg-white border border-[#E9E4DB] rounded-xl hover:bg-[#F8F6F1] transition-colors"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#292824] bg-white border border-[#E9E4DB] rounded-xl hover:bg-[#F8F6F1] transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export Audit Trail</span>
+            <span>Export Audit CSV</span>
           </button>
         }
       />
@@ -61,16 +125,22 @@ export default function ActivityLogsPage() {
         <Info className="w-5 h-5 text-[#B96F45] shrink-0 mt-0.5" />
         <div className="leading-relaxed">
           <span className="font-bold text-[#292824] block mb-0.5">
-            Compliance & Security Standard
+            Append-Only Firebase Audit Trail
           </span>
-          In production, this log is written directly to append-only write-once storage (WORM) and cannot be tampered with or deleted by administrators, satisfying ISO/IEC 27001 audit compliance.
+          All logs shown below are streamed live from the Cloud Firestore{" "}
+          <code className="px-1.5 py-0.5 rounded bg-[#F0ECE4] text-[#292824] font-mono text-[11px]">
+            activity_logs
+          </code>{" "}
+          collection. Firestore security rules enforce write-once append-only
+          semantics so administrative and partner audit records cannot be edited
+          or deleted.
         </div>
       </div>
 
       {/* Toolbar */}
       <div className="bg-white rounded-2xl border border-[#E9E4DB] p-4 shadow-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="sm:col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="lg:col-span-2">
             <SearchInput
               value={search}
               onChange={(val) => {
@@ -80,6 +150,18 @@ export default function ActivityLogsPage() {
               placeholder="Search by action, target entity, actor or description..."
             />
           </div>
+
+          <FilterDropdown
+            value={categoryFilter}
+            onChange={(val) => {
+              setCategoryFilter(val);
+              setCurrentPage(1);
+            }}
+            options={[
+              { value: "ALL", label: "All Entity Types" },
+              ...targetTypes.map((t) => ({ value: t, label: t })),
+            ]}
+          />
 
           <FilterDropdown
             value={resultFilter}
@@ -99,15 +181,29 @@ export default function ActivityLogsPage() {
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-[#E9E4DB] shadow-xs overflow-hidden">
-        {paginatedLogs.length === 0 ? (
+        {logsLoading ? (
+          <div className="p-10 text-center text-xs text-[#77746E] flex items-center justify-center gap-2">
+            <RefreshCw className="w-4 h-4 animate-spin text-[#B96F45]" />
+            <span>Streaming real-time activity logs from Cloud Firestore...</span>
+          </div>
+        ) : paginatedLogs.length === 0 ? (
           <EmptyState
             icon={ClipboardList}
-            title="No logs found"
-            description="Adjust your search criteria to view recorded audit events."
-            actionLabel="Reset"
+            title={
+              logs.length === 0
+                ? "No Activity Logs Recorded Yet"
+                : "No logs match filters"
+            }
+            description={
+              logs.length === 0
+                ? "Administrative actions such as partner verification, feature permission updates, suspensions, and partner app events will appear here automatically."
+                : "Adjust your search criteria or filters to view recorded audit events."
+            }
+            actionLabel={logs.length === 0 ? undefined : "Reset Filters"}
             onAction={() => {
               setSearch("");
               setResultFilter("ALL");
+              setCategoryFilter("ALL");
             }}
           />
         ) : (
@@ -130,13 +226,15 @@ export default function ActivityLogsPage() {
                       <div className="font-mono text-[#292824]">
                         {formatDateTime(log.timestamp)}
                       </div>
-                      <div className="text-[10px] text-[#A09D96] font-mono mt-0.5">
+                      <div className="text-[10px] text-[#A09D96] font-mono mt-0.5 truncate max-w-[140px]">
                         {log.id}
                       </div>
                     </td>
 
                     <td className="px-4 py-4 whitespace-nowrap">
-                      <span className="font-semibold text-[#292824]">{log.actor}</span>
+                      <span className="font-semibold text-[#292824]">
+                        {log.actor}
+                      </span>
                     </td>
 
                     <td className="px-4 py-4 whitespace-nowrap">
@@ -168,7 +266,11 @@ export default function ActivityLogsPage() {
                             : "bg-[#FDECEB] text-[#B3392E] border border-[#F7C2BE]"
                         }`}
                       >
-                        {log.result === "Success" ? "● Success" : log.result === "Warning" ? "▲ Warning" : "✕ Failed"}
+                        {log.result === "Success"
+                          ? "● Success"
+                          : log.result === "Warning"
+                          ? "▲ Warning"
+                          : "✕ Failed"}
                       </span>
                     </td>
                   </tr>

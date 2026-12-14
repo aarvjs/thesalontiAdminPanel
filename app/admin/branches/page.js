@@ -18,6 +18,10 @@ export default function BranchesPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 5;
 
+  const localities = useMemo(() => {
+    return Array.from(new Set(branches.map((b) => b.area).filter(Boolean)));
+  }, [branches]);
+
   const filteredBranches = useMemo(() => {
     return branches.filter((b) => {
       const matchSearch =
@@ -73,11 +77,7 @@ export default function BranchesPage() {
             }}
             options={[
               { value: "ALL", label: "All Localities" },
-              { value: "Civil Lines", label: "Civil Lines" },
-              { value: "Swaroop Nagar", label: "Swaroop Nagar" },
-              { value: "Tilak Nagar", label: "Tilak Nagar" },
-              { value: "Mall Road", label: "Mall Road" },
-              { value: "Kakadeo", label: "Kakadeo" },
+              ...localities.map((a) => ({ value: a, label: a })),
             ]}
           />
         </div>

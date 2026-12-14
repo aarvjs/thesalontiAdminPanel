@@ -131,7 +131,7 @@ export default function ServicesPage() {
               </thead>
               <tbody className="divide-y divide-[#F3EFE8]">
                 {paginatedServices.map((srv) => (
-                  <tr key={srv.id} className="hover:bg-[#FAF9F5] transition-colors">
+                  <tr key={srv.rowKey || `${srv.salonId}_${srv.id}`} className="hover:bg-[#FAF9F5] transition-colors">
                     <td className="px-5 py-4">
                       <div className="font-bold text-[#292824] flex items-center gap-2">
                         <Scissors className="w-3.5 h-3.5 text-[#B96F45] shrink-0" />
@@ -177,7 +177,7 @@ export default function ServicesPage() {
                     <td className="px-5 py-4 text-right">
                       <button
                         type="button"
-                        onClick={() => toggleServiceStatus(srv.id)}
+                        onClick={() => toggleServiceStatus(srv.id, srv.salonId)}
                         className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                           srv.status === "Active"
                             ? "text-[#77746E] hover:text-[#B3392E] hover:bg-[#FDECEB]"
