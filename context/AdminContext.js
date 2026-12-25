@@ -186,6 +186,8 @@ export function AdminProvider({ children }) {
   const [rawManagers, setRawManagers] = useState([]);
   const [rawBookings, setRawBookings] = useState([]);
   const [rawCustomers, setRawCustomers] = useState([]);
+  const [blogs, setBlogs] = useState([]);
+  const [bannerRequests, setBannerRequests] = useState([]);
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(true);
 
@@ -427,6 +429,39 @@ export function AdminProvider({ children }) {
       }
     );
 
+    // 8. Real-time Blogs (`blogs`)
+    const unsubBlogs = onSnapshot(
+      query(collection(db, "blogs"), orderBy("createdAt", "desc")),
+      (snapshot) => {
+        const list = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }));
+        setBlogs(list);
+      },
+      (err) => {
+        console.warn("Firestore blogs notice:", err.message);
+      }
+    );
+
+    // 9. Real-time Partner Banner Promotion Requests (`banner_promotion_requests`)
+    const unsubBannerRequests = onSnapshot(
+      query(
+        collection(db, "banner_promotion_requests"),
+        orderBy("createdAt", "desc")
+      ),
+      (snapshot) => {
+        const list = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }));
+        setBannerRequests(list);
+      },
+      (err) => {
+        console.warn("Firestore banner_promotion_requests notice:", err.message);
+      }
+    );
+
     return () => {
       unsubPartners();
       unsubSalons();
@@ -435,6 +470,8 @@ export function AdminProvider({ children }) {
       unsubCustomers();
       unsubLogs();
       unsubSettings();
+      unsubBlogs();
+      unsubBannerRequests();
     };
   }, [currentUser, currentAdmin]);
 
@@ -1616,6 +1653,8 @@ export function AdminProvider({ children }) {
     bookings,
     services,
     customers,
+    blogs,
+    bannerRequests,
     logs,
     logsLoading: effectiveLogsLoading,
     addLog,
@@ -1672,6 +1711,8 @@ const DEFAULT_ADMIN_CONTEXT = {
   bookings: [],
   services: [],
   customers: [],
+  blogs: [],
+  bannerRequests: [],
   logs: [],
   logsLoading: false,
   addLog: async () => {},

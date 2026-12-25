@@ -315,6 +315,74 @@ runTest('5.6 Firestore rules cover activity_logs, platform_settings & super admi
 });
 
 // --------------------------------------------------------------------------
+// TEST 6: Franchise Salons Grid, Ratings, Delete Account, Blogs, Forgot Password & Banner Promotion
+// --------------------------------------------------------------------------
+runTest('6.1 Customer home shows Franchise Salons 2-column vertical grid (6 items + View All)', () => {
+  const home = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/screens/customer_home_screen.dart'), 'utf8');
+  const section = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/widgets/salon_section.dart'), 'utf8');
+  const card = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/widgets/salon_card.dart'), 'utf8');
+  const allSalons = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/screens/all_salons_screen.dart'), 'utf8');
+  assert(home.includes('Franchise Salons'), 'customer_home_screen must use Franchise Salons title');
+  assert(home.includes('isVerticalGrid: true') && home.includes('maxGridItems: 6'), 'customer_home_screen must render vertical grid of 6 salons');
+  assert(home.includes('AllSalonsScreen'), 'View All must navigate to AllSalonsScreen');
+  assert(section.includes('crossAxisCount: 2'), 'SalonSection vertical grid must have 2 columns');
+  assert(section.includes('View All Salons'), 'SalonSection must show View All button');
+  assert(card.includes('isCompactGrid'), 'SalonCard must support compact grid mode');
+  assert(allSalons.includes('crossAxisCount: 2'), 'AllSalonsScreen must render 2-column vertical grid');
+});
+
+runTest('6.2 Customer can rate & review salons via Firestore subcollection & live average update', () => {
+  const revSvc = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/salon/services/salon_review_service.dart'), 'utf8');
+  const details = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/salon/screens/customer_salon_details_screen.dart'), 'utf8');
+  assert(revSvc.includes("collection('reviews')"), 'SalonReviewService must write to salon reviews subcollection');
+  assert(revSvc.includes("'rating': avg") && revSvc.includes("'reviewCount': count"), 'SalonReviewService must recalculate rating & reviewCount');
+  assert(details.includes('_showRateSalonDialog') && details.includes('streamSalonReviews'), 'CustomerSalonDetailsScreen must allow rating & display live reviews');
+});
+
+runTest('6.3 Customer & Partner Profiles support Delete Account & Rules permit owner delete', () => {
+  const custProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/profile/screens/profile_screen.dart'), 'utf8');
+  const partProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/profile/screens/partner_profile_screen.dart'), 'utf8');
+  const rules = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  assert(custProf.includes('_confirmDeleteAccount') && custProf.includes('user.delete()'), 'Customer Profile must implement Delete Account');
+  assert(partProf.includes('_confirmDeletePartnerAccount') && partProf.includes('user.delete()'), 'Partner Profile must implement Delete Partner Account');
+  assert(rules.includes('allow delete: if isOwner(uid) || isSuperAdmin();'), 'Customer firestore rules must allow owner deletion');
+  assert(rules.includes('allow delete: if isOwner(partnerId) || isSuperAdmin();'), 'Partner firestore rules must allow owner deletion');
+});
+
+runTest('6.4 Admin Blogs CRUD + Customer & Partner Profile Blog Viewer', () => {
+  const adminBlogs = fs.readFileSync(path.join(theAdminDir, 'app/admin/blogs/page.js'), 'utf8');
+  const sidebar = fs.readFileSync(path.join(theAdminDir, 'components/layout/Sidebar.js'), 'utf8');
+  const blogScreen = fs.readFileSync(path.join(theSalonDir, 'lib/features/blogs/screens/blogs_screen.dart'), 'utf8');
+  const custProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/profile/screens/profile_screen.dart'), 'utf8');
+  const partProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/profile/screens/partner_profile_screen.dart'), 'utf8');
+  assert(adminBlogs.includes('doc(db, "blogs", blogId)'), 'Admin Blogs page must persist to Firestore blogs');
+  assert(sidebar.includes('BookOpen'), 'Admin Sidebar must include Blogs icon');
+  assert(blogScreen.includes('BlogsScreen') && blogScreen.includes('BlogDetailScreen'), 'Flutter app must have BlogsScreen & BlogDetailScreen');
+  assert(custProf.includes('AppRoutes.customerBlogs'), 'Customer profile must link to blogs');
+  assert(partProf.includes('AppRoutes.partnerBlogs'), 'Partner profile must link to blogs');
+});
+
+runTest('6.5 Partner & Manager Forgot Password flows use real Firebase Auth/OTP/Reset', () => {
+  const partLogin = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/auth/screens/partner_login_screen.dart'), 'utf8');
+  const mgrLogin = fs.readFileSync(path.join(theSalonDir, 'lib/features/branch_manager/auth/screens/manager_login_screen.dart'), 'utf8');
+  const partProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/profile/screens/partner_profile_screen.dart'), 'utf8');
+  assert(partLogin.includes('_showForgotPasswordModal') && partLogin.includes('verifyPhoneNumber') && partLogin.includes('sendPasswordResetEmail'), 'Partner login must offer OTP + Email password reset');
+  assert(mgrLogin.includes('sendPasswordResetEmail'), 'Manager login must offer Firebase reset email');
+  assert(partProf.includes('_showChangePasswordDialog') && partProf.includes('updatePassword'), 'Partner profile must allow password update');
+});
+
+runTest('6.6 Banner Promotion Request <-> Admin Accept/Upload/Reject <-> Realtime Messages & Valid Rules', () => {
+  const partBanner = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/banner_promotion/screens/banner_promotion_screen.dart'), 'utf8');
+  const adminBanner = fs.readFileSync(path.join(theAdminDir, 'app/admin/banner-requests/page.js'), 'utf8');
+  const rules = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  const storageRules = fs.readFileSync(path.join(rootDir, 'storage.rules'), 'utf8');
+  assert(partBanner.includes("collection('banner_promotion_requests')"), 'Partner banner screen must submit/stream banner_promotion_requests');
+  assert(adminBanner.includes('banner_promotion_requests') && adminBanner.includes('homeSliders'), 'Admin banner requests must manage requests and publish live homeSliders');
+  assert(rules.includes('match /blogs/{blogId}') && rules.includes('match /banner_promotion_requests/{requestId}') && rules.includes('match /reviews/{reviewId}'), 'firestore.rules must cover blogs, banner_promotion_requests & reviews');
+  assert(!storageRules.includes('firestore.get') && !storageRules.includes('firestore.exists'), 'storage.rules must NOT contain cross-service firestore calls');
+});
+
+// --------------------------------------------------------------------------
 // TEST SUMMARY
 // --------------------------------------------------------------------------
 console.log(`\n========================================`);

@@ -76,6 +76,10 @@ export default function Topbar({ onMenuClick }) {
     if (pathname.endsWith("/partners")) return "Salon Partners";
     if (pathname.endsWith("/verification")) return "Document Verification";
     if (pathname.endsWith("/salons")) return "Salons Directory";
+    if (pathname.endsWith("/sliders")) return "Home Sliders";
+    if (pathname.endsWith("/banner-requests")) return "Banner Promotion Requests";
+    if (pathname.endsWith("/featured-services")) return "Featured Services";
+    if (pathname.endsWith("/blogs")) return "Blogs & Articles";
     if (pathname.endsWith("/branches")) return "Branch Operations";
     if (pathname.endsWith("/bookings")) return "Bookings & Appointments";
     if (pathname.endsWith("/services")) return "Platform Services";

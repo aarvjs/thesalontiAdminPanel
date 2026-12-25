@@ -9,7 +9,9 @@ import {
   FileCheck,
   Store,
   GalleryHorizontal,
+  Megaphone,
   Sparkles,
+  BookOpen,
   GitBranch,
   CalendarCheck,
   Scissors,
@@ -29,7 +31,9 @@ const ICON_MAP = {
   FileCheck,
   Store,
   GalleryHorizontal,
+  Megaphone,
   Sparkles,
+  BookOpen,
   GitBranch,
   CalendarCheck,
   Scissors,
@@ -43,6 +47,7 @@ export default function Sidebar({ isOpen, onClose }) {
   const pathname = usePathname();
   const context = useAdmin();
   const partners = context?.partners || [];
+  const bannerRequests = context?.bannerRequests || [];
   const currentAdmin = context?.currentAdmin || null;
   const logout = context?.logout || (() => {});
 
@@ -58,13 +63,19 @@ export default function Sidebar({ isOpen, onClose }) {
         .slice(0, 2)
     : "SA";
 
-  // Count pending verifications safely
+  // Count pending verifications & banner promotion requests safely
   const pendingCount = Array.isArray(partners)
     ? partners.filter(
         (p) =>
           p?.verificationStatus === "Pending Verification" ||
           p?.verificationStatus === "Under Review" ||
           p?.verificationStatus === "Pending"
+      ).length
+    : 0;
+
+  const pendingBannerCount = Array.isArray(bannerRequests)
+    ? bannerRequests.filter(
+        (r) => String(r?.status || "pending").toLowerCase() === "pending"
       ).length
     : 0;
 
@@ -144,6 +155,12 @@ export default function Sidebar({ isOpen, onClose }) {
                 {item.href === "/admin/verification" && pendingCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF6E9] text-[#9A6700] border border-[#F7E1B5]">
                     {pendingCount}
+                  </span>
+                )}
+
+                {item.href === "/admin/banner-requests" && pendingBannerCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F6ECE5] text-[#B96F45] border border-[#EBD4C6]">
+                    {pendingBannerCount}
                   </span>
                 )}
               </Link>

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -12,17 +12,59 @@ import {
   ShieldCheck,
   ChevronRight,
   Home,
+  IndianRupee,
+  BarChart3,
+  BookOpen,
+  Megaphone,
+  Sparkles,
+  GalleryHorizontal,
+  Scissors,
+  TrendingUp,
 } from "lucide-react";
 import PageHeader from "../../../components/layout/PageHeader";
 import StatCard from "../../../components/ui/StatCard";
 import StatusBadge from "../../../components/ui/StatusBadge";
 import { useAdmin } from "../../../context/AdminContext";
-import { formatDate, formatDateTime } from "../../../lib/utils";
+import { formatDate, formatDateTime, formatCurrency } from "../../../lib/utils";
+
+function formatShortDay(d) {
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+}
+
+function formatShortMonth(d) {
+  return d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
+}
+
+function toLocalDayKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function toMonthKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
 
 export default function AdminDashboardPage() {
-  const { partners, salons, bookings, logs } = useAdmin();
+  const {
+    partners,
+    salons,
+    bookings,
+    blogs,
+    bannerRequests,
+    logs,
+    platformSettings,
+  } = useAdmin();
 
-  // Compute metrics
+  const [chartMode, setChartMode] = useState("daily"); // 'daily' | 'monthly'
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  const commissionRate = Number(platformSettings?.commissionRate ?? 12);
+
+  // Core KPIs
   const totalPartners = partners.length;
   const pendingPartners = partners.filter(
     (p) =>
@@ -31,32 +73,295 @@ export default function AdminDashboardPage() {
       p.verificationStatus === "Under Review" ||
       p.verificationStatus === "Action Required"
   );
+  const pendingBanners = bannerRequests.filter(
+    (r) => String(r.status || "pending").toLowerCase() === "pending"
+  );
   const approvedSalons = salons.filter((s) => s.status === "Active").length;
-  const activeBookings = bookings.filter((b) => b.status === "Confirmed" || b.status === "Pending").length;
-  const homeServiceBookings = bookings.filter((b) => b.serviceMode === "Home Service").length;
-  const salonVisitBookings = bookings.filter((b) => b.serviceMode === "Salon Visit").length;
+  const activeBookings = bookings.filter(
+    (b) => b.status === "Confirmed" || b.status === "Pending"
+  ).length;
+  const homeServiceBookings = bookings.filter(
+    (b) => b.serviceMode === "Home Service"
+  ).length;
+  const salonVisitBookings = bookings.filter(
+    (b) => b.serviceMode === "Salon Visit"
+  ).length;
+
+  // Real Revenue Analytics (ignoring cancelled bookings)
+  const revenueBookings = useMemo(
+    () =>
+      bookings.filter(
+        (b) => String(b.status || "").toLowerCase() !== "cancelled"
+      ),
+    [bookings]
+  );
+
+  const { totalRevenue, monthRevenue, todayRevenue, estimatedCommission } =
+    useMemo(() => {
+      const now = new Date();
+      const todayKey = toLocalDayKey(now);
+      const thisMonthKey = toMonthKey(now);
+
+      let total = 0;
+      let month = 0;
+      let today = 0;
+
+      for (const b of revenueBookings) {
+        const amt = Number(b.amount || 0);
+        total += amt;
+        const d = new Date(b.bookingDate);
+        if (!Number.isNaN(d.getTime())) {
+          if (toLocalDayKey(d) === todayKey) today += amt;
+          if (toMonthKey(d) === thisMonthKey) month += amt;
+        }
+      }
+
+      return {
+        totalRevenue: total,
+        monthRevenue: month,
+        todayRevenue: today,
+        estimatedCommission: Math.round((total * commissionRate) / 100),
+      };
+    }, [revenueBookings, commissionRate]);
+
+  // Date-wise (Last 14 Days) & Month-wise (Last 6 Months) Chart Series
+  const chartData = useMemo(() => {
+    const now = new Date();
+
+    if (chartMode === "daily") {
+      const days = [];
+      const dayMap = new Map();
+
+      for (let i = 13; i >= 0; i--) {
+        const d = new Date(now);
+        d.setDate(now.getDate() - i);
+        const key = toLocalDayKey(d);
+        const item = {
+          key,
+          label: formatShortDay(d),
+          revenue: 0,
+          count: 0,
+        };
+        days.push(item);
+        dayMap.set(key, item);
+      }
+
+      for (const b of revenueBookings) {
+        const d = new Date(b.bookingDate);
+        if (Number.isNaN(d.getTime())) continue;
+        const bucket = dayMap.get(toLocalDayKey(d));
+        if (bucket) {
+          bucket.revenue += Number(b.amount || 0);
+          bucket.count += 1;
+        }
+      }
+      return days;
+    }
+
+    // Monthly (Last 6 Months)
+    const months = [];
+    const monthMap = new Map();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = toMonthKey(d);
+      const item = {
+        key,
+        label: formatShortMonth(d),
+        revenue: 0,
+        count: 0,
+      };
+      months.push(item);
+      monthMap.set(key, item);
+    }
+
+    for (const b of revenueBookings) {
+      const d = new Date(b.bookingDate);
+      if (Number.isNaN(d.getTime())) continue;
+      const bucket = monthMap.get(toMonthKey(d));
+      if (bucket) {
+        bucket.revenue += Number(b.amount || 0);
+        bucket.count += 1;
+      }
+    }
+    return months;
+  }, [revenueBookings, chartMode]);
+
+  const maxChartRevenue = useMemo(() => {
+    const m = Math.max(...chartData.map((d) => d.revenue), 0);
+    return m > 0 ? m : 1;
+  }, [chartData]);
+
+  // Top Earning Salons breakdown from live bookings
+  const topSalonsEarnings = useMemo(() => {
+    const bySalon = new Map();
+    for (const s of salons) {
+      bySalon.set(s.id, {
+        id: s.id,
+        name: s.name || "Salon Outlet",
+        city: s.city || "",
+        revenue: 0,
+        bookingsCount: 0,
+      });
+    }
+
+    for (const b of revenueBookings) {
+      const sId = b.salonId || b.salonName || "unknown";
+      const current = bySalon.get(sId) || {
+        id: sId,
+        name: b.salonName || "Salon Outlet",
+        city: "",
+        revenue: 0,
+        bookingsCount: 0,
+      };
+      current.revenue += Number(b.amount || 0);
+      current.bookingsCount += 1;
+      bySalon.set(sId, current);
+    }
+
+    return Array.from(bySalon.values())
+      .sort((a, b) => b.revenue - a.revenue || b.bookingsCount - a.bookingsCount)
+      .slice(0, 5);
+  }, [salons, revenueBookings]);
+
+  const maxSalonRev = useMemo(() => {
+    const m = Math.max(...topSalonsEarnings.map((s) => s.revenue), 0);
+    return m > 0 ? m : 1;
+  }, [topSalonsEarnings]);
+
+  const quickActions = [
+    {
+      label: "Verify Partners",
+      sub: `${pendingPartners.length} pending`,
+      href: "/admin/verification",
+      icon: FileCheck,
+      accent: "bg-[#FEF6E9] text-[#9A6700] border-[#F7E1B5]",
+    },
+    {
+      label: "Banner Requests",
+      sub: `${pendingBanners.length} waiting`,
+      href: "/admin/banner-requests",
+      icon: Megaphone,
+      accent: "bg-[#F6ECE5] text-[#B96F45] border-[#EBD4C6]",
+    },
+    {
+      label: "Manage Blogs",
+      sub: `${blogs.length} articles`,
+      href: "/admin/blogs",
+      icon: BookOpen,
+      accent: "bg-[#EBF5EE] text-[#2D6A4F] border-[#C6E2D0]",
+    },
+    {
+      label: "Salons Directory",
+      sub: `${approvedSalons} active`,
+      href: "/admin/salons",
+      icon: Store,
+      accent: "bg-[#FAF8F5] text-[#292824] border-[#E9E4DB]",
+    },
+    {
+      label: "Featured Services",
+      sub: "Home categories",
+      href: "/admin/featured-services",
+      icon: Sparkles,
+      accent: "bg-[#FAF8F5] text-[#B96F45] border-[#E9E4DB]",
+    },
+    {
+      label: "Home Sliders",
+      sub: "Hero promotions",
+      href: "/admin/sliders",
+      icon: GalleryHorizontal,
+      accent: "bg-[#FAF8F5] text-[#292824] border-[#E9E4DB]",
+    },
+    {
+      label: "Bookings & Cash",
+      sub: `${bookings.length} total`,
+      href: "/admin/bookings",
+      icon: Scissors,
+      accent: "bg-[#FAF8F5] text-[#2D6A4F] border-[#E9E4DB]",
+    },
+    {
+      label: "Permissions",
+      sub: "Partner controls",
+      href: "/admin/permissions",
+      icon: ShieldCheck,
+      accent: "bg-[#FAF8F5] text-[#9A6700] border-[#E9E4DB]",
+    },
+  ];
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <PageHeader
         title="Administrative Overview"
-        subtitle="Live platform metrics, partner verification queues, and booking activity."
+        subtitle="Live platform metrics, revenue trends, quick actions, and partner verification queues."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              href="/admin/banner-requests"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#B96F45] bg-[#F6ECE5] hover:bg-[#EBD4C6] rounded-xl transition-all"
+            >
+              <Megaphone className="w-4 h-4" />
+              <span>Banner Requests ({pendingBanners.length})</span>
+            </Link>
             <Link
               href="/admin/verification"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#B96F45] hover:bg-[#9F5935] rounded-xl shadow-sm transition-all"
             >
               <FileCheck className="w-4 h-4" />
-              <span>Review Verification Queue ({pendingPartners.length})</span>
+              <span>Verification Queue ({pendingPartners.length})</span>
             </Link>
           </div>
         }
       />
 
-      {/* 4 Summary Stat Cards */}
+      {/* Quick Actions Strip */}
+      <div className="bg-white rounded-2xl border border-[#E9E4DB] p-4 shadow-xs">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#77746E]">
+            Quick Actions
+          </h2>
+          <span className="text-[11px] text-[#A09D96]">
+            Direct access to common admin tasks
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+          {quickActions.map((act) => {
+            const Icon = act.icon;
+            return (
+              <Link
+                key={act.href}
+                href={act.href}
+                className="group p-3 rounded-xl border border-[#E9E4DB] bg-[#FAF9F6] hover:bg-white hover:border-[#B96F45]/50 hover:shadow-xs transition-all flex flex-col justify-between"
+              >
+                <div
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center mb-2 ${act.accent}`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-[#292824] group-hover:text-[#B96F45] line-clamp-1">
+                    {act.label}
+                  </div>
+                  <div className="text-[10px] text-[#77746E] mt-0.5 line-clamp-1">
+                    {act.sub}
+                  </div>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4 Summary Stat Cards (Revenue, Partners, Salons, Bookings) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Gross Salon Revenue"
+          value={formatCurrency(totalRevenue)}
+          description={`Month: ${formatCurrency(monthRevenue)} • Today: ${formatCurrency(todayRevenue)}`}
+          icon={IndianRupee}
+          trend={`${commissionRate}% fee ≈ ${formatCurrency(estimatedCommission)}`}
+          trendType="positive"
+        />
+
         <StatCard
           title="Total Partners"
           value={totalPartners}
@@ -64,16 +369,6 @@ export default function AdminDashboardPage() {
           icon={Users}
           trend={`${partners.filter((p) => p.accountStatus === "Active").length} active`}
           trendType="positive"
-        />
-
-        <StatCard
-          title="Pending Verification"
-          value={pendingPartners.length}
-          description="Applications awaiting compliance check"
-          icon={FileCheck}
-          badge={pendingPartners.length > 0 ? "Requires Action" : "All Clear"}
-          trend={pendingPartners.length > 0 ? "Action required" : "Zero queue"}
-          trendType={pendingPartners.length > 0 ? "negative" : "positive"}
         />
 
         <StatCard
@@ -88,11 +383,209 @@ export default function AdminDashboardPage() {
         <StatCard
           title="Active Bookings"
           value={activeBookings}
-          description="Confirmed & pending appointments"
+          description={`${revenueBookings.length} non-cancelled total`}
           icon={CalendarCheck}
-          trend={`${homeServiceBookings} Doorstep`}
-          trendType="positive"
+          trend={`${homeServiceBookings} Doorstep • ${pendingPartners.length} KYC queue`}
+          trendType={pendingPartners.length > 0 ? "negative" : "positive"}
         />
+      </div>
+
+      {/* Date-Wise & Month-Wise Revenue Chart + Top Earning Salons */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Interactive Revenue & Bookings Bar Graph */}
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E9E4DB] shadow-xs p-5 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#F3EFE8]">
+            <div>
+              <h3 className="text-sm font-bold text-[#292824] flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#B96F45]" />
+                Revenue & Bookings Analytics
+              </h3>
+              <p className="text-xs text-[#77746E] mt-0.5">
+                {chartMode === "daily"
+                  ? "Date-wise booking revenue over the last 14 days (from Firestore)"
+                  : "Month-wise booking revenue over the last 6 months (from Firestore)"}
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-[#FAF8F5] p-1 border border-[#E9E4DB] self-start">
+              <button
+                type="button"
+                onClick={() => {
+                  setChartMode("daily");
+                  setHoveredIdx(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  chartMode === "daily"
+                    ? "bg-[#B96F45] text-white shadow-xs"
+                    : "text-[#54514B] hover:text-[#292824]"
+                }`}
+              >
+                Date-Wise (14D)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChartMode("monthly");
+                  setHoveredIdx(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  chartMode === "monthly"
+                    ? "bg-[#B96F45] text-white shadow-xs"
+                    : "text-[#54514B] hover:text-[#292824]"
+                }`}
+              >
+                Month-Wise (6M)
+              </button>
+            </div>
+          </div>
+
+          {/* Chart Bars */}
+          <div className="pt-6 pb-2">
+            <div className="h-56 flex items-end gap-2 sm:gap-3 border-b border-[#E9E4DB] pb-2 px-1">
+              {chartData.map((point, idx) => {
+                const heightPct =
+                  point.revenue > 0
+                    ? Math.max(8, Math.round((point.revenue / maxChartRevenue) * 100))
+                    : 4;
+                const isHovered = hoveredIdx === idx;
+                return (
+                  <div
+                    key={point.key}
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onMouseLeave={() => setHoveredIdx(null)}
+                    className="flex-1 h-full flex flex-col justify-end items-center relative group cursor-pointer"
+                  >
+                    {/* Hover Tooltip */}
+                    {isHovered && (
+                      <div className="absolute -top-12 z-20 px-2.5 py-1.5 rounded-lg bg-[#292824] text-white text-[10px] whitespace-nowrap shadow-lg pointer-events-none">
+                        <div className="font-bold">{point.label}</div>
+                        <div>
+                          {formatCurrency(point.revenue)} • {point.count} booking
+                          {point.count === 1 ? "" : "s"}
+                        </div>
+                      </div>
+                    )}
+
+                    <span className="text-[9px] font-bold text-[#77746E] mb-1 hidden sm:block">
+                      {point.revenue > 0
+                        ? point.revenue >= 1000
+                          ? `₹${(point.revenue / 1000).toFixed(1)}k`
+                          : `₹${point.revenue}`
+                        : ""}
+                    </span>
+
+                    <div
+                      className={`w-full max-w-[34px] rounded-t-lg transition-all duration-300 ${
+                        point.revenue > 0
+                          ? isHovered
+                            ? "bg-[#9F5935]"
+                            : "bg-gradient-to-t from-[#B96F45] to-[#D89A74]"
+                          : "bg-[#EFECE6]"
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* X-axis Labels */}
+            <div className="flex items-center gap-2 sm:gap-3 pt-2 px-1">
+              {chartData.map((point) => (
+                <div
+                  key={`${point.key}-lbl`}
+                  className="flex-1 text-center text-[9.5px] font-semibold text-[#77746E] truncate"
+                >
+                  {chartMode === "daily" ? point.label.split(" ")[0] : point.label}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-3 pt-3 border-t border-[#F3EFE8] flex items-center justify-between text-xs text-[#77746E]">
+            <span className="inline-flex items-center gap-1.5">
+              <TrendingUp className="w-3.5 h-3.5 text-[#2D6A4F]" />
+              Showing live revenue across {revenueBookings.length} bookings
+            </span>
+            <Link
+              href="/admin/bookings"
+              className="font-semibold text-[#B96F45] hover:underline"
+            >
+              Inspect all bookings →
+            </Link>
+          </div>
+        </div>
+
+        {/* Top Earning Salons Breakdown */}
+        <div className="bg-white rounded-2xl border border-[#E9E4DB] shadow-xs p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between pb-3 border-b border-[#F3EFE8]">
+              <div>
+                <h3 className="text-sm font-bold text-[#292824]">
+                  Top Salons by Earnings
+                </h3>
+                <p className="text-xs text-[#77746E] mt-0.5">
+                  Salon-wise revenue from Firestore bookings
+                </p>
+              </div>
+              <Link
+                href="/admin/salons"
+                className="text-[11px] font-semibold text-[#B96F45] hover:underline"
+              >
+                All salons
+              </Link>
+            </div>
+
+            <div className="mt-4 space-y-3.5">
+              {topSalonsEarnings.length === 0 ? (
+                <p className="text-xs text-[#77746E] py-6 text-center">
+                  No salons or bookings recorded yet.
+                </p>
+              ) : (
+                topSalonsEarnings.map((salon, i) => {
+                  const pct =
+                    salon.revenue > 0
+                      ? Math.max(6, Math.round((salon.revenue / maxSalonRev) * 100))
+                      : 0;
+                  return (
+                    <div key={salon.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <span className="font-semibold text-[#292824] truncate">
+                          {i + 1}. {salon.name}
+                        </span>
+                        <span className="font-bold text-[#B96F45] shrink-0">
+                          {formatCurrency(salon.revenue)}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-[#F2EFE9] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#B96F45]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[10px] text-[#77746E] flex items-center justify-between">
+                        <span>{salon.city || "Salon Outlet"}</span>
+                        <span>
+                          {salon.bookingsCount} booking
+                          {salon.bookingsCount === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="mt-5 pt-3 border-t border-[#F3EFE8] flex items-center justify-between text-xs">
+            <span className="text-[#77746E]">
+              Estimated Admin Fee ({commissionRate}%)
+            </span>
+            <span className="font-bold text-[#2D6A4F]">
+              {formatCurrency(estimatedCommission)}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Verification Queue Focus Banner */}
@@ -104,7 +597,8 @@ export default function AdminDashboardPage() {
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#292824]">
-                {pendingPartners.length} Partner Application{pendingPartners.length > 1 ? "s" : ""} Awaiting Review
+                {pendingPartners.length} Partner Application
+                {pendingPartners.length > 1 ? "s" : ""} Awaiting Review
               </h3>
               <p className="text-xs text-[#77746E] mt-0.5">
                 Live partner registrations in Cloud Firestore await identity and business verification.
@@ -160,7 +654,10 @@ export default function AdminDashboardPage() {
               </thead>
               <tbody className="divide-y divide-[#F3EFE8]">
                 {partners.slice(0, 5).map((partner) => (
-                  <tr key={partner.id} className="hover:bg-[#FAF9F5] transition-colors">
+                  <tr
+                    key={partner.id}
+                    className="hover:bg-[#FAF9F5] transition-colors"
+                  >
                     <td className="px-5 py-3.5">
                       <div className="font-semibold text-[#292824]">
                         {partner.name}
@@ -179,7 +676,10 @@ export default function AdminDashboardPage() {
                       {formatDate(partner.registrationDate)}
                     </td>
                     <td className="px-4 py-3.5">
-                      <StatusBadge status={partner.verificationStatus} size="sm" />
+                      <StatusBadge
+                        status={partner.verificationStatus}
+                        size="sm"
+                      />
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <Link
@@ -214,12 +714,16 @@ export default function AdminDashboardPage() {
                     <Store className="w-3.5 h-3.5 text-[#B96F45]" />
                     In-Salon Visits
                   </span>
-                  <span className="font-bold text-[#292824]">{salonVisitBookings} Bookings</span>
+                  <span className="font-bold text-[#292824]">
+                    {salonVisitBookings} Bookings
+                  </span>
                 </div>
                 <div className="w-full bg-[#E9E4DB] h-2 rounded-full overflow-hidden">
                   <div
                     className="bg-[#B96F45] h-full rounded-full"
-                    style={{ width: `${(salonVisitBookings / (bookings.length || 1)) * 100}%` }}
+                    style={{
+                      width: `${(salonVisitBookings / (bookings.length || 1)) * 100}%`,
+                    }}
                   />
                 </div>
               </div>
@@ -231,12 +735,16 @@ export default function AdminDashboardPage() {
                     <Home className="w-3.5 h-3.5 text-[#885B28]" />
                     At-Home Doorstep Services
                   </span>
-                  <span className="font-bold text-[#292824]">{homeServiceBookings} Bookings</span>
+                  <span className="font-bold text-[#292824]">
+                    {homeServiceBookings} Bookings
+                  </span>
                 </div>
                 <div className="w-full bg-[#E9E4DB] h-2 rounded-full overflow-hidden">
                   <div
                     className="bg-[#D9BD83] h-full rounded-full"
-                    style={{ width: `${(homeServiceBookings / (bookings.length || 1)) * 100}%` }}
+                    style={{
+                      width: `${(homeServiceBookings / (bookings.length || 1)) * 100}%`,
+                    }}
                   />
                 </div>
               </div>
@@ -250,7 +758,9 @@ export default function AdminDashboardPage() {
                   </span>
                   <span>
                     {Math.round(
-                      (partners.filter((p) => p.verificationStatus === "Approved").length /
+                      (partners.filter(
+                        (p) => p.verificationStatus === "Approved"
+                      ).length /
                         (totalPartners || 1)) *
                         100
                     )}
@@ -303,11 +813,16 @@ export default function AdminDashboardPage() {
             </div>
           ) : (
             logs.slice(0, 5).map((log) => (
-              <div key={log.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div
+                key={log.id}
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
                 <div className="flex items-start gap-3">
                   <div className="w-2 h-2 rounded-full bg-[#B96F45] mt-1.5 shrink-0" />
                   <div>
-                    <span className="font-semibold text-[#292824]">{log.actor}</span>
+                    <span className="font-semibold text-[#292824]">
+                      {log.actor}
+                    </span>
                     <span className="text-[#77746E]"> — {log.details}</span>
                     <div className="text-[11px] text-[#A09D96] mt-0.5 font-mono">
                       Target: {log.target}
