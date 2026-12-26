@@ -383,6 +383,36 @@ runTest('6.6 Banner Promotion Request <-> Admin Accept/Upload/Reject <-> Realtim
 });
 
 // --------------------------------------------------------------------------
+// TEST 7: Gender-Targeted Featured Services & Timed Partner ₹-Off Service Offers
+// --------------------------------------------------------------------------
+runTest('7.1 Admin Featured Services supports targetGender (unisex default, male, female)', () => {
+  const fsPage = fs.readFileSync(path.join(theAdminDir, 'app/admin/featured-services/page.js'), 'utf8');
+  assert(fsPage.includes('targetGender: "unisex"'), 'Featured services presets must default targetGender to unisex');
+  assert(fsPage.includes('GENDER_OPTIONS') && fsPage.includes('setFormTargetGender'), 'Admin modal must allow selecting Unisex / Male / Female');
+});
+
+runTest('7.2 Flutter FeaturedServicesSection filters services by customer gender & matches unisex', () => {
+  const fsModel = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/models/featured_service_model.dart'), 'utf8');
+  const fsSection = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/home/widgets/featured_services_section.dart'), 'utf8');
+  const createSalon = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/onboarding/screens/create_salon_screen.dart'), 'utf8');
+  assert(fsModel.includes('matchesCustomerGender') && fsModel.includes("targetGender = 'unisex'"), 'FeaturedServiceModel must include unisex-default targetGender matching');
+  assert(fsSection.includes('matchesCustomerGender(isMale: isMale)'), 'FeaturedServicesSection must filter services by customer gender');
+  assert(createSalon.includes('fs.targetGenderLabel'), 'CreateSalonScreen must display gender target tags on featured services');
+});
+
+runTest('7.3 Partner Salon Services support timed ₹-off offers, removal & live Customer display', () => {
+  const pModels = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/models/partner_models.dart'), 'utf8');
+  const addSrv = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/services/screens/add_service_screen.dart'), 'utf8');
+  const srvList = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/services/screens/services_screen.dart'), 'utf8');
+  const pState = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/data/partner_state.dart'), 'utf8');
+  const custDetails = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/salon/screens/customer_salon_details_screen.dart'), 'utf8');
+  assert(pModels.includes('offerDiscountAmount') && pModels.includes('offerStartAt') && pModels.includes('offerEndAt') && pModels.includes('effectivePrice'), 'SalonServiceModel must model timed ₹-off offers');
+  assert(addSrv.includes('_hasOfferEnabled') && addSrv.includes('Remove Offer from Service'), 'AddServiceScreen must configure and remove timed ₹-off offers');
+  assert(srvList.includes('removeOfferFromService') && pState.includes('removeOfferFromService'), 'ServicesScreen & PartnerState must support 1-tap Remove Offer');
+  assert(custDetails.includes('effectivePrice') && custDetails.includes('offerScheduleSummary'), 'CustomerSalonDetailsScreen must display active/upcoming ₹-off offers and apply effectivePrice');
+});
+
+// --------------------------------------------------------------------------
 // TEST SUMMARY
 // --------------------------------------------------------------------------
 console.log(`\n========================================`);

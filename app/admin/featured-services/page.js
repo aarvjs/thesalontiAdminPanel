@@ -53,6 +53,7 @@ const INITIAL_FEATURED_SERVICES_PRESETS = [
     imageUrl:
       "https://images.unsplash.com/photo-1599351431202-1e0f0137899a?auto=format&fit=crop&w=800&q=80",
     displayOrder: 0,
+    targetGender: "unisex",
     isActive: true,
   },
   {
@@ -63,6 +64,7 @@ const INITIAL_FEATURED_SERVICES_PRESETS = [
     imageUrl:
       "https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=800&q=80",
     displayOrder: 1,
+    targetGender: "unisex",
     isActive: true,
   },
   {
@@ -73,6 +75,7 @@ const INITIAL_FEATURED_SERVICES_PRESETS = [
     imageUrl:
       "https://images.unsplash.com/photo-1605497788044-5a32c7078486?auto=format&fit=crop&w=800&q=80",
     displayOrder: 2,
+    targetGender: "unisex",
     isActive: true,
   },
   {
@@ -83,6 +86,7 @@ const INITIAL_FEATURED_SERVICES_PRESETS = [
     imageUrl:
       "https://images.unsplash.com/photo-1621605815971-fbc98d665033?auto=format&fit=crop&w=800&q=80",
     displayOrder: 3,
+    targetGender: "unisex",
     isActive: true,
   },
   {
@@ -93,6 +97,7 @@ const INITIAL_FEATURED_SERVICES_PRESETS = [
     imageUrl:
       "https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?auto=format&fit=crop&w=800&q=80",
     displayOrder: 4,
+    targetGender: "unisex",
     isActive: true,
   },
 ];
@@ -109,6 +114,39 @@ const CATEGORY_OPTIONS = [
   "Hands & Feet",
   "Massage & Wellness",
 ];
+
+const GENDER_OPTIONS = [
+  { value: "unisex", label: "Unisex (Male & Female)" },
+  { value: "male", label: "Male Only" },
+  { value: "female", label: "Female Only" },
+];
+
+function normalizeGenderValue(val) {
+  const s = String(val || "unisex").trim().toLowerCase();
+  if (s === "male" || s === "men" || s === "man") return "male";
+  if (s === "female" || s === "women" || s === "woman") return "female";
+  return "unisex";
+}
+
+function getGenderBadge(val) {
+  const g = normalizeGenderValue(val);
+  if (g === "male") {
+    return {
+      text: "Male Only",
+      cls: "bg-blue-50 text-blue-700 border-blue-200",
+    };
+  }
+  if (g === "female") {
+    return {
+      text: "Female Only",
+      cls: "bg-pink-50 text-pink-700 border-pink-200",
+    };
+  }
+  return {
+    text: "Unisex (Both)",
+    cls: "bg-[#F3EFE8] text-[#54514B] border-[#E1DDD4]",
+  };
+}
 
 export default function FeaturedServicesManagementPage() {
   const { addToast, addLog } = useAdmin();
@@ -134,6 +172,7 @@ export default function FeaturedServicesManagementPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [genderFilter, setGenderFilter] = useState("ALL");
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -144,6 +183,7 @@ export default function FeaturedServicesManagementPage() {
   // Form Fields
   const [formName, setFormName] = useState("");
   const [formCategory, setFormCategory] = useState("Haircut");
+  const [formTargetGender, setFormTargetGender] = useState("unisex");
   const [formDescription, setFormDescription] = useState("");
   const [formImageUrl, setFormImageUrl] = useState("");
   const [formSelectedFile, setFormSelectedFile] = useState(null);
@@ -185,6 +225,7 @@ export default function FeaturedServicesManagementPage() {
             categoryId: (s.category || "Haircut").toLowerCase().replace(/\s+/g, "_"),
             description: (s.description || "").trim(),
             imageUrl: s.imageUrl || "",
+            targetGender: normalizeGenderValue(s.targetGender),
             displayOrder: Number(s.displayOrder) || 0,
             isActive: s.isActive !== false,
           })),
@@ -254,15 +295,20 @@ export default function FeaturedServicesManagementPage() {
       const matchCategory =
         categoryFilter === "ALL" || s.category === categoryFilter;
 
-      return matchSearch && matchStatus && matchCategory;
+      const matchGender =
+        genderFilter === "ALL" ||
+        normalizeGenderValue(s.targetGender) === genderFilter;
+
+      return matchSearch && matchStatus && matchCategory && matchGender;
     });
-  }, [services, searchQuery, statusFilter, categoryFilter]);
+  }, [services, searchQuery, statusFilter, categoryFilter, genderFilter]);
 
   // Handle Form Open for Create / Edit
   const openCreateModal = () => {
     setEditingService(null);
     setFormName("");
     setFormCategory("Haircut");
+    setFormTargetGender("unisex");
     setFormDescription("");
     setFormImageUrl("");
     setFormSelectedFile(null);
@@ -278,6 +324,7 @@ export default function FeaturedServicesManagementPage() {
     setEditingService(srv);
     setFormName(srv.name || "");
     setFormCategory(srv.category || "Haircut");
+    setFormTargetGender(normalizeGenderValue(srv.targetGender));
     setFormDescription(srv.description || "");
     setFormImageUrl(srv.imageUrl || "");
     setFormSelectedFile(null);
@@ -367,6 +414,7 @@ export default function FeaturedServicesManagementPage() {
         serviceName: formName.trim(), // backward-compatible alias
         category: formCategory,
         categoryId: formCategory.toLowerCase().replace(/\s+/g, "_"),
+        targetGender: normalizeGenderValue(formTargetGender),
         description: formDescription.trim(),
         imageUrl: finalImageUrl,
         displayOrder: Number(formDisplayOrder) || 0,
@@ -775,6 +823,20 @@ export default function FeaturedServicesManagementPage() {
               </option>
             ))}
           </select>
+
+          {/* Gender Filter */}
+          <select
+            value={genderFilter}
+            onChange={(e) => setGenderFilter(e.target.value)}
+            className="px-3 py-2 bg-[#FAF9F5] border border-[#E9E4DB] rounded-xl text-xs text-[#292824] focus:outline-none focus:border-[#B96F45]"
+          >
+            <option value="ALL">All Genders</option>
+            {GENDER_OPTIONS.map((g) => (
+              <option key={g.value} value={g.value}>
+                {g.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -867,6 +929,13 @@ export default function FeaturedServicesManagementPage() {
                       </h4>
                       <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#F6ECE5] text-[#B96F45] border border-[#EBD4C6]">
                         {srv.category}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          getGenderBadge(srv.targetGender).cls
+                        }`}
+                      >
+                        {getGenderBadge(srv.targetGender).text}
                       </span>
                       {srv.isActive ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#EBF5EE] text-[#2D6A4F] border border-[#CDE5D6] flex items-center gap-1">
@@ -987,6 +1056,39 @@ export default function FeaturedServicesManagementPage() {
                 </select>
                 <p className="text-[11px] text-[#77746E] mt-1">
                   When tapped by a customer, the app will discover salon locations offering services in this category.
+                </p>
+              </div>
+
+              {/* Target Gender Visibility */}
+              <div>
+                <label className="block text-xs font-bold text-[#292824] mb-1.5">
+                  Show For Customer Gender <span className="text-red-500">*</span>
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {GENDER_OPTIONS.map((opt) => {
+                    const active = formTargetGender === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setFormTargetGender(opt.value)}
+                        className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
+                          active
+                            ? "bg-[#B96F45] text-white border-[#B96F45] shadow-2xs"
+                            : "bg-[#FAF9F5] text-[#54514B] border-[#E9E4DB] hover:bg-[#F2EFE9]"
+                        }`}
+                      >
+                        {opt.value === "unisex"
+                          ? "Unisex (Default)"
+                          : opt.value === "male"
+                          ? "Male"
+                          : "Female"}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#77746E] mt-1">
+                  Unisex services appear for both Male and Female users. Male/Female services appear only to matching customers.
                 </p>
               </div>
 
