@@ -413,6 +413,65 @@ runTest('7.3 Partner Salon Services support timed ₹-off offers, removal & live
 });
 
 // --------------------------------------------------------------------------
+// TEST 8: Razorpay Payment Gateway, End-to-End Billing & Manager Service Creation
+// --------------------------------------------------------------------------
+runTest('8.1 Razorpay .env config exists without client secret & razorpay_flutter is integrated', () => {
+  const envFile = fs.readFileSync(path.join(theSalonDir, '.env'), 'utf8');
+  const envExample = fs.readFileSync(path.join(theSalonDir, '.env.example'), 'utf8');
+  const pubspec = fs.readFileSync(path.join(theSalonDir, 'pubspec.yaml'), 'utf8');
+  const mainDart = fs.readFileSync(path.join(theSalonDir, 'lib/main.dart'), 'utf8');
+  const rzpSvc = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/payments/services/razorpay_payment_service.dart'), 'utf8');
+  assert(envFile.includes('RAZORPAY_KEY_ID='), '.env must define RAZORPAY_KEY_ID');
+  assert(!/^RAZORPAY_KEY_SECRET=/m.test(envFile), '.env must NOT ship an active RAZORPAY_KEY_SECRET in client app');
+  assert(envExample.includes('RAZORPAY_KEY_ID='), '.env.example must document RAZORPAY_KEY_ID');
+  assert(pubspec.includes('razorpay_flutter:') && pubspec.includes('flutter_dotenv:'), 'pubspec.yaml must declare razorpay_flutter and flutter_dotenv');
+  assert(mainDart.includes("dotenv.load(fileName: '.env')"), 'main.dart must load .env');
+  assert(rzpSvc.includes('RazorpayConfig.isConfigured') && rzpSvc.includes('openCheckout'), 'RazorpayPaymentService must guard placeholder keys and open Checkout');
+});
+
+runTest('8.2 Booking modal records real billing & commission split into earnings_transactions', () => {
+  const modal = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/salon/widgets/customer_booking_modal.dart'), 'utf8');
+  assert(modal.includes('Online (Razorpay)') && modal.includes('Cash at Salon'), 'Booking modal must offer Razorpay online & Cash options');
+  assert(modal.includes("collection('earnings_transactions')"), 'Booking modal must write ledger doc to earnings_transactions');
+  assert(modal.includes("'commissionAmount'") && modal.includes("'partnerNetAmount'") && modal.includes("'razorpayPaymentId'"), 'Booking modal must persist commission split & Razorpay Payment ID');
+});
+
+runTest('8.3 Customer transactions, Partner earnings & Manager dashboard show scoped billing', () => {
+  const custTx = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/payments/screens/customer_transactions_screen.dart'), 'utf8');
+  const custProf = fs.readFileSync(path.join(theSalonDir, 'lib/features/customer/profile/screens/profile_screen.dart'), 'utf8');
+  const partnerEarn = fs.readFileSync(path.join(theSalonDir, 'lib/features/partner/earnings/screens/earnings_screen.dart'), 'utf8');
+  const mgrDash = fs.readFileSync(path.join(theSalonDir, 'lib/features/branch_manager/dashboard/screens/branch_manager_dashboard_screen.dart'), 'utf8');
+  assert(custTx.includes("where('customerId', isEqualTo: uid)"), 'CustomerTransactionsScreen must filter transactions by customerId');
+  assert(custProf.includes('AppRoutes.customerTransactions'), 'Customer profile must link to Transactions & Receipts');
+  assert(partnerEarn.includes("collection('earnings_transactions')") && partnerEarn.includes("collection('bookings')") && partnerEarn.includes('_matchesPartner'), 'Partner EarningsScreen must stream and merge live partner transactions & completed bookings');
+  assert(mgrDash.includes('assignedSalonRevenue') && mgrDash.includes('assignedTransactions'), 'Manager dashboard must display assigned salon billing & transactions');
+});
+
+runTest('8.4 Branch Manager can create services for assigned salon & Firestore rules allow it', () => {
+  const mgrState = fs.readFileSync(path.join(theSalonDir, 'lib/features/branch_manager/data/branch_manager_state.dart'), 'utf8');
+  const mgrSrv = fs.readFileSync(path.join(theSalonDir, 'lib/features/branch_manager/services/screens/manager_services_screen.dart'), 'utf8');
+  const rules = fs.readFileSync(path.join(rootDir, 'firestore.rules'), 'utf8');
+  const mirroredRules = fs.readFileSync(path.join(theSalonDir, 'firestore.rules'), 'utf8');
+  assert(mgrState.includes('createServiceForAssignedSalon'), 'BranchManagerState must provide createServiceForAssignedSalon');
+  assert(mgrSrv.includes('_showCreateServiceSheet') && mgrSrv.includes('Add Service'), 'ManagerServicesScreen must expose service creation modal');
+  assert(rules.includes('branch_managers/$(request.auth.uid)'), 'firestore.rules must permit assigned branch manager to write salon services');
+  assert(rules === mirroredRules, 'thesalon/firestore.rules must match root firestore.rules');
+});
+
+runTest('8.5 Super Admin panel exposes /admin/earnings live ledger & navigation', () => {
+  const constants = fs.readFileSync(path.join(theAdminDir, 'lib/constants.js'), 'utf8');
+  const sidebar = fs.readFileSync(path.join(theAdminDir, 'components/layout/Sidebar.js'), 'utf8');
+  const topbar = fs.readFileSync(path.join(theAdminDir, 'components/layout/Topbar.js'), 'utf8');
+  const ctx = fs.readFileSync(path.join(theAdminDir, 'context/AdminContext.js'), 'utf8');
+  const page = fs.readFileSync(path.join(theAdminDir, 'app/admin/earnings/page.js'), 'utf8');
+  assert(constants.includes('/admin/earnings'), 'NAV_ITEMS must include /admin/earnings');
+  assert(sidebar.includes('IndianRupee'), 'Sidebar must map IndianRupee icon');
+  assert(topbar.includes('"/earnings"'), 'Topbar must title /admin/earnings');
+  assert(ctx.includes('earnings_transactions') && ctx.includes('transactions,'), 'AdminContext must stream and expose earnings_transactions');
+  assert(page.includes('Razorpay Payment ID') && page.includes('Partner Net Payout'), 'Earnings page must display Razorpay IDs and Partner Net Payouts');
+});
+
+// --------------------------------------------------------------------------
 // TEST SUMMARY
 // --------------------------------------------------------------------------
 console.log(`\n========================================`);

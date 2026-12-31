@@ -185,6 +185,7 @@ export function AdminProvider({ children }) {
   const [rawSalons, setRawSalons] = useState([]);
   const [rawManagers, setRawManagers] = useState([]);
   const [rawBookings, setRawBookings] = useState([]);
+  const [rawTransactions, setRawTransactions] = useState([]);
   const [rawCustomers, setRawCustomers] = useState([]);
   const [blogs, setBlogs] = useState([]);
   const [bannerRequests, setBannerRequests] = useState([]);
@@ -462,6 +463,21 @@ export function AdminProvider({ children }) {
       }
     );
 
+    // 10. Real-time Billing & Earnings Transactions (`earnings_transactions`)
+    const unsubTransactions = onSnapshot(
+      collection(db, "earnings_transactions"),
+      (snapshot) => {
+        const list = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() });
+        });
+        setRawTransactions(list);
+      },
+      (err) => {
+        console.warn("Firestore earnings_transactions notice:", err.message);
+      }
+    );
+
     return () => {
       unsubPartners();
       unsubSalons();
@@ -472,6 +488,7 @@ export function AdminProvider({ children }) {
       unsubSettings();
       unsubBlogs();
       unsubBannerRequests();
+      unsubTransactions();
     };
   }, [currentUser, currentAdmin]);
 
@@ -528,6 +545,60 @@ export function AdminProvider({ children }) {
     );
     return mapped;
   }, [rawBookings]);
+
+  const transactions = useMemo(() => {
+    const mapped = rawTransactions.map((tx) => {
+      const txDate =
+        parseFirestoreDate(tx.createdAt) ||
+        parseFirestoreDate(tx.date) ||
+        new Date().toISOString();
+      const amount = Number(tx.amount ?? tx.finalAmount ?? 0);
+      const grossAmount = Number(tx.grossAmount ?? amount);
+      const discountAmount = Number(tx.discountAmount ?? 0);
+      const commissionRate = Number(
+        tx.commissionRate ?? platformSettings.commissionRate ?? 12
+      );
+      const commissionAmount =
+        tx.commissionAmount !== undefined
+          ? Number(tx.commissionAmount)
+          : Math.round(amount * (commissionRate / 100));
+      const partnerNetAmount =
+        tx.partnerNetAmount !== undefined
+          ? Number(tx.partnerNetAmount)
+          : Math.max(0, amount - commissionAmount);
+
+      return {
+        id: tx.id,
+        bookingId: tx.bookingId || "",
+        bookingRef: tx.bookingRef || tx.bookingId || tx.id,
+        salonId: tx.salonId || tx.branchId || "",
+        salonName: tx.salonName || "Salon",
+        partnerId: tx.partnerId || "",
+        customerId: tx.customerId || "",
+        customerName: tx.customerName || "Customer",
+        customerPhone: tx.customerPhone || "",
+        serviceName: tx.serviceName || "Salon Service",
+        amount,
+        grossAmount,
+        discountAmount,
+        commissionRate,
+        commissionAmount,
+        partnerNetAmount,
+        paymentType: tx.paymentType || tx.paymentMethod || "Online (Razorpay)",
+        paymentStatus: tx.paymentStatus || String(tx.status || "Paid").toLowerCase(),
+        status: tx.status || "Paid",
+        razorpayPaymentId: tx.razorpayPaymentId || "",
+        razorpayOrderId: tx.razorpayOrderId || "",
+        createdAt: txDate,
+      };
+    });
+
+    mapped.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return mapped;
+  }, [rawTransactions, platformSettings.commissionRate]);
 
   const partnerMap = useMemo(() => {
     const m = {};
@@ -1651,6 +1722,7 @@ export function AdminProvider({ children }) {
     salons,
     branches,
     bookings,
+    transactions,
     services,
     customers,
     blogs,
@@ -1709,6 +1781,7 @@ const DEFAULT_ADMIN_CONTEXT = {
   salons: [],
   branches: [],
   bookings: [],
+  transactions: [],
   services: [],
   customers: [],
   blogs: [],

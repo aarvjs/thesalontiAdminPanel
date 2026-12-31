@@ -82,6 +82,7 @@ export default function Topbar({ onMenuClick }) {
     if (pathname.endsWith("/blogs")) return "Blogs & Articles";
     if (pathname.endsWith("/branches")) return "Branch Operations";
     if (pathname.endsWith("/bookings")) return "Bookings & Appointments";
+    if (pathname.endsWith("/earnings")) return "Earnings & Transactions";
     if (pathname.endsWith("/services")) return "Platform Services";
     if (pathname.endsWith("/customers")) return "Customers Overview";
     if (pathname.endsWith("/permissions")) return "Feature Permissions Control";
